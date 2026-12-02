@@ -34,6 +34,7 @@ ap.add_argument("--ambience", action="store_true", help="add per-set ambience be
 ap.add_argument("--jobs", type=int, default=3, help="segments rendered at the same time")
 ap.add_argument("--grade", default="vivid", help="colour grade preset from grade.py, or none")
 ap.add_argument("--music-db", default="21", help="music bed level under the voice, dB")
+ap.add_argument("--device", default=None, choices=["auto", "gpu", "cpu"], help="render device override")
 args = ap.parse_args()
 clip = os.path.abspath(args.clip)
 
@@ -46,6 +47,9 @@ segs = list(range(len(story.SEGMENTS))) if not args.segs else [int(s) for s in a
 # ------------------------------------------------------------------ 1. render segments
 if not args.only_post:
     from concurrent.futures import ThreadPoolExecutor
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    import render_device
 
     def render_seg(i):
         out = os.path.join(clip, "segs", str(i))
@@ -53,18 +57,30 @@ if not args.only_post:
                "--res", args.res, "--samples", str(args.samples), "--sheet-only", "--out", out]
         if args.quality:
             cmd += ["--quality", args.quality]
+        if args.device:
+            cmd += ["--device", args.device]
         env = dict(os.environ, SEG=str(i))
         r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         ok = "done ->" in r.stdout
+        dev_info = render_device._parse_tagged_json(r.stdout, "RENDER_DEVICE")
         print("segment %d %s %s" % (i, story.SEGMENTS[i][0], "ok" if ok else "FAILED"), flush=True)
         if not ok:
             print(r.stdout[-2000:], r.stderr[-2000:], flush=True)
-        return ok
+        return ok, dev_info
 
     with ThreadPoolExecutor(max(1, args.jobs)) as ex:
         results = list(ex.map(render_seg, segs))
-    if not all(results):
+    if not all(ok for ok, _ in results):
         sys.exit(1)
+    seen_devs = []
+    for _, dev_info in results:
+        if dev_info:
+            line = render_device.format_render_log(dev_info)
+            if line not in seen_devs:
+                seen_devs.append(line)
+    mode_lbl = args.quality or ("final" if int(args.res.split("x")[0]) >= 1080 or args.samples >= 32 else "preview")
+    for line in seen_devs:
+        print("[%s] %s" % (mode_lbl, line), flush=True)
 
 # ------------------------------------------------------------------ 2. join frames
 fdir = os.path.join(clip, "frames")

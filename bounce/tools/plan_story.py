@@ -60,6 +60,155 @@ FPS = 24
 AUTO = [("medium", "chest", 20), ("wide", "chest", -35), ("close", "chest", 10), ("medium", "high", 55),
         ("medium", "ground", -50), ("wide", "high", 120), ("close", "chest", -25)]
 
+SUPPORTED_VERBS = {
+    "sfx", "walk", "run", "scurry", "carry", "fall", "drop", "fall_back", "slide", "backwards",
+    "get_up", "help_up", "jump", "hop", "pose", "look", "nod", "shock", "wave", "point", "face",
+    "turn", "alive", "turkey", "unturkey", "sink", "pop", "hold", "selfie", "photo", "loop",
+    "pushup", "sit", "stand", "lie", "sleep", "eat", "rock_race", "ride", "give", "bug", "cure",
+    "hug", "high_five", "draw", "scoop", "fly", "land", "hide", "vanish", "show",
+    "knock", "set_down", "put_down", "pick_up", "grab", "react",
+}
+
+_AT_RE = re.compile(r"^w(\d+)\s*([+-]\s*[\d.]+)?$")
+
+
+def _valid_at_token(v, n_words):
+    if isinstance(v, (int, float)):
+        return None if v >= 0 else "negative time %r" % (v,)
+    m = _AT_RE.match(str(v).strip())
+    if not m:
+        return "invalid timing %r (expected seconds or 'wN[+-sec]')" % (v,)
+    idx = int(m.group(1))
+    if n_words > 0 and idx >= n_words + 2:
+        return "word index w%d exceeds beat length (%d words)" % (idx, n_words)
+    return None
+
+
+def validate_plan(plan_dict):
+    """Validate action names, actors, targets, required props, timing, and essential beat actions.
+    Returns list of (beat_index, message) errors. Never silently accepts unsupported verbs."""
+    errors = []
+    cast = plan_dict.get("cast") or {}
+    held_state = {}      # actor -> item carried across beats
+    placed_state = {}    # set_name -> {item_name}
+    prev_set = None
+
+    for i, b in enumerate(plan_dict.get("beats", [])):
+        cur_set = b.get("set", "baseplate")
+        if cur_set != prev_set:
+            placed_state.setdefault(cur_set, set())
+        prev_set = cur_set
+
+        words = _words(b.get("text", ""))
+        place = b.get("place") or {}
+        known_actors = set(place) | set(cast)
+        beat_held = {k: v for k, v in held_state.items() if k in known_actors}
+        beat_verbs = set()
+
+        for j, d in enumerate(b.get("do", [])):
+            if not isinstance(d, dict) or "do" not in d:
+                errors.append((i, "action #%d is missing required 'do' verb" % j))
+                continue
+            verb = d["do"]
+            if verb not in SUPPORTED_VERBS:
+                errors.append((i, "unsupported action verb %r (supported verbs include: knock, set_down, pick_up, react, walk, carry, hold, ...)" % verb))
+                continue
+            beat_verbs.add(verb)
+
+            for tf in ("at", "until"):
+                if tf in d and d[tf] is not None:
+                    err = _valid_at_token(d[tf], len(words))
+                    if err:
+                        errors.append((i, "%s.%s: %s" % (verb, tf, err)))
+
+            if verb == "sfx":
+                if not d.get("name"):
+                    errors.append((i, "sfx action is missing 'name'"))
+                continue
+
+            who = d.get("who")
+            if not who or who not in known_actors:
+                errors.append((i, "%s: unknown or missing actor 'who'=%r" % (verb, who)))
+                continue
+
+            if verb in ("walk", "run", "scurry", "carry", "ride", "rock_race"):
+                to = d.get("to")
+                if not (isinstance(to, (list, tuple)) and len(to) >= 2 and all(isinstance(v, (int, float)) for v in to[:2])):
+                    errors.append((i, "%s (%s): missing valid 'to': [x, y]" % (verb, who)))
+            elif verb in ("help_up", "scoop"):
+                tg = d.get("target")
+                if not tg or tg not in known_actors:
+                    errors.append((i, "%s (%s): unknown or missing 'target'=%r" % (verb, who, tg)))
+            elif verb in ("give", "hug", "high_five"):
+                tg = d.get("to")
+                if not tg or tg not in known_actors:
+                    errors.append((i, "%s (%s): unknown or missing target 'to'=%r" % (verb, who, tg)))
+                if verb == "give":
+                    item = d.get("item", "cookie")
+                    if item not in propinfo.HAND:
+                        errors.append((i, "give (%s): item %r is not a renderable hand prop" % (who, item)))
+                    else:
+                        beat_held.pop(who, None)
+                        if tg in known_actors:
+                            beat_held[tg] = item
+            elif verb == "pose":
+                ps = d.get("pose")
+                if isinstance(ps, str) and ps not in A.POSES:
+                    errors.append((i, "pose (%s): unknown pose %r" % (who, ps)))
+                elif not isinstance(ps, (str, dict)):
+                    errors.append((i, "pose (%s): missing 'pose' name or dict" % who))
+            elif verb == "hold":
+                item = d.get("item", "phone")
+                if item not in propinfo.HAND:
+                    errors.append((i, "hold (%s): item %r is not a renderable hand prop" % (who, item)))
+                else:
+                    if "until" not in d:
+                        beat_held[who] = item
+                    else:
+                        beat_held.pop(who, None)
+            elif verb in ("pick_up", "grab"):
+                item = d.get("item")
+                if not item or item not in propinfo.HAND:
+                    errors.append((i, "%s (%s): item %r must be a renderable hand prop" % (verb, who, item)))
+                else:
+                    beat_held[who] = item
+                    placed_state.setdefault(cur_set, set()).discard(item)
+            elif verb in ("set_down", "put_down"):
+                item = d.get("item") or beat_held.get(who)
+                if not item:
+                    errors.append((i, "%s (%s): no 'item' specified and actor is not holding anything" % (verb, who)))
+                elif item not in propinfo.PROPS:
+                    errors.append((i, "%s (%s): item %r is not in propinfo.PROPS" % (verb, who, item)))
+                else:
+                    beat_held.pop(who, None)
+                    placed_state.setdefault(cur_set, set()).add(item)
+            elif verb == "knock":
+                cnt = d.get("count", 3)
+                if not isinstance(cnt, int) or cnt < 1 or cnt > 10:
+                    errors.append((i, "knock (%s): 'count' must be an integer 1..10 (got %r)" % (who, cnt)))
+            elif verb == "face":
+                if not d.get("face"):
+                    errors.append((i, "face (%s): missing 'face' expression name" % who))
+
+        # Essential narration-action checks so key described physical beats never silently degrade into idle
+        low = b.get("text", "").lower()
+        waived = {k.lower() for k in (b.get("not_shown") or {})}
+        if re.search(r"\bknocks?\b|\bknocked\b|\bknocking\b", low) and "knock" not in beat_verbs and "knock" not in waived and "knocks" not in waived:
+            # Allow reaction beats ("I hear three knocks") when waived or when another beat stages the knocks,
+            # but flag beats where an actor is actively knocking ("knocks three times", "knock on").
+            if re.search(r"\b(he|she|it|i|they|\w+)\s+knocks?\b|\bknocks?\s+(three|twice|once|\d+|on|at)\b", low):
+                errors.append((i, "narration describes knocking but beat has no 'knock' action"))
+        if re.search(r"\b(sets?|puts?)\s+(the\s+|his\s+|her\s+|a\s+)?(\w+\s+){0,2}down\b", low):
+            if not (beat_verbs & {"set_down", "put_down"}) and "set_down" not in waived:
+                errors.append((i, "narration describes setting something down but beat has no 'set_down' action"))
+
+        held_state.update(beat_held)
+        for actor_k in list(held_state):
+            if actor_k in known_actors and actor_k not in beat_held:
+                held_state.pop(actor_k, None)
+
+    return errors
+
 
 def _words(text):
     return [w for w in text.split() if w.strip()]
@@ -76,6 +225,98 @@ class Plan:
         tp = os.path.join(clip, "timings.json")
         self.tm = json.load(open(tp)) if os.path.exists(tp) else None
         self._time_beats()
+        self._compute_continuity()
+
+    def _compute_continuity(self):
+        """Carry forward location look, deterministic location seed, held props, and set-down props across beats."""
+        base_seed = self.p.get("seed")
+        prev_set = None
+        prev_look = None
+        loc_run = 0
+        held_state = {}      # actor -> item still held at end of previous beat
+        placed_by_set = {}   # set_name -> list of {prop, name, pos, yaw, scale}
+
+        for i, b in enumerate(self.p["beats"]):
+            cur_set = b.get("set", "baseplate")
+            if cur_set != prev_set:
+                loc_run += 1
+                prev_look = None
+            eff_look = b.get("look") if b.get("look") is not None else prev_look
+            b["_eff_look"] = eff_look
+            # Preserve legacy per-beat crowd seeds when no top-level plan seed is declared
+            b["_loc_seed"] = (int(base_seed) * 1009 + loc_run * 37) if base_seed is not None else i
+
+            who = set(b.get("place", {})) | {d["who"] for d in b.get("do", []) if "who" in d}
+            # Snapshot incoming state for this beat
+            explicit_hold_t0 = {
+                d["who"] for d in b.get("do", [])
+                if d.get("do") == "hold" and d.get("who") and str(d.get("at", 0.0)) in ("0", "0.0", "w0")
+            }
+            b["_in_held"] = {
+                a: item for a, item in held_state.items()
+                if a in who and a not in explicit_hold_t0
+            }
+            existing_prop_names = {
+                (pr.get("name") or pr.get("prop") or "").lower()
+                for pr in b.get("props", [])
+            }
+            b["_in_props"] = [
+                dict(pr) for pr in placed_by_set.get(cur_set, [])
+                if (pr.get("name") or pr.get("prop") or "").lower() not in existing_prop_names
+            ]
+
+            # Advance state to end of beat i for beat i + 1
+            cur_held = dict(held_state)
+            cur_placed = list(placed_by_set.get(cur_set, []))
+            cur_pos = {k: list(v[:3]) for k, v in (b.get("place") or {}).items()}
+            for d in b.get("do", []):
+                v = d.get("do")
+                w = d.get("who")
+                if not w:
+                    continue
+                if v in ("walk", "run", "scurry", "carry", "ride", "rock_race") and isinstance(d.get("to"), (list, tuple)) and len(d["to"]) >= 2:
+                    p0 = cur_pos.get(w, [0.0, 0.0, 0.0])
+                    dx, dy = d["to"][0] - p0[0], d["to"][1] - p0[1]
+                    yw = math.degrees(math.atan2(-dx, dy)) if math.hypot(dx, dy) > 1e-4 else p0[2]
+                    cur_pos[w] = [d["to"][0], d["to"][1], yw]
+                elif v == "turn" and "yaw" in d:
+                    cur_pos.setdefault(w, [0.0, 0.0, 0.0])[2] = d["yaw"]
+                elif v == "hold":
+                    item = d.get("item", "phone")
+                    if "until" in d:
+                        cur_held.pop(w, None)
+                    else:
+                        cur_held[w] = item
+                elif v in ("pick_up", "grab"):
+                    item = d.get("item")
+                    if item:
+                        cur_held[w] = item
+                        cur_placed = [p for p in cur_placed if p.get("prop") != item]
+                elif v in ("set_down", "put_down"):
+                    item = d.get("item") or cur_held.get(w)
+                    cur_held.pop(w, None)
+                    if item:
+                        pos = d.get("pos")
+                        if not pos:
+                            pl = cur_pos.get(w) or [0.0, 0.0, 0.0]
+                            yw = math.radians(pl[2] if len(pl) > 2 else 0.0)
+                            pos = [round(pl[0] - math.sin(yw) * 1.45, 3), round(pl[1] + math.cos(yw) * 1.45, 3), 0.05]
+                        else:
+                            pos = (list(pos) + [0.05])[:3]
+                        cur_placed = [p for p in cur_placed if p.get("prop") != item]
+                        cur_placed.append(dict(
+                            prop=item, name=d.get("name", item.replace("_", " ")),
+                            pos=tuple(pos), yaw=d.get("yaw", 0.0), scale=d.get("scale", 1.0),
+                        ))
+                elif v == "give":
+                    item = d.get("item", "cookie")
+                    cur_held.pop(w, None)
+                    if d.get("to") and "until" not in d:
+                        cur_held[d["to"]] = item
+            held_state = cur_held
+            placed_by_set[cur_set] = cur_placed
+            prev_set = cur_set
+            prev_look = eff_look
 
     def _time_beats(self):
         beats = self.p["beats"]
@@ -455,7 +696,9 @@ def build_beat(plan, i):
     f0, f1 = frames_of(b["_t0"], b["_t1"])
     T0 = f0 / FPS
     S = anim.Scene("beat_%02d" % i, duration=(f1 - f0) / FPS, set_name=b.get("set", "baseplate"))
-    if b.get("look"):
+    if b.get("_eff_look"):
+        S.look = b["_eff_look"]
+    elif b.get("look"):
         S.look = b["look"]
     cast = plan.p["cast"]
     who = set(b.get("place", {})) | {d["who"] for d in b.get("do", []) if "who" in d}
@@ -480,7 +723,24 @@ def build_beat(plan, i):
             fly_to(actors[name], 0.0, float(h), 0.0)
     at = lambda v: _at(b, v, T0)  # noqa: E731
     dur = S.duration
-    busy, falls, walkers, reactions = set(), [], [], []
+    # Restore carried-over held props and set-down world props from previous beats in this location
+    open_holds = {}          # actor_name -> reference to [item, t0, t1] entry in a.held
+    for name, item in (b.get("_in_held") or {}).items():
+        if name in actors:
+            hold_item(actors[name], item, 0.0, dur)
+            open_holds[name] = actors[name].held[-1]
+            if item not in ("phone", "camera"):
+                A.pose(actors[name], 0.0, {"rarm.swing": 88, "rarm.raise": -4}, dur=F)
+    carried_world_props = {}  # prop_key -> prop dict in S.props
+    for cpr in (b.get("_in_props") or []):
+        nm = cpr.get("name", cpr["prop"])
+        said = any(w and re.search(r"\b%s" % re.escape(w), b["text"].lower()) for w in nm.lower().split())
+        lp = dict(kind="lib", prop=cpr["prop"], name=nm, said=said, pos=tuple(cpr["pos"]),
+                  yaw=cpr.get("yaw", 0.0), scale=cpr.get("scale", 1.0),
+                  size=tuple(v * cpr.get("scale", 1.0) for v in propinfo.size(cpr["prop"])))
+        S.props.append(lp)
+        carried_world_props[cpr["prop"]] = lp
+    busy, falls, walkers, reactions, actions = set(), [], [], [], []
     for d in b.get("do", []):
         verb = d["do"]
         t = at(d.get("at", 0.0))
@@ -490,7 +750,9 @@ def build_beat(plan, i):
         a = actors[d["who"]]
         busy.add(d["who"])
         if verb in ("walk", "run", "scurry", "carry"):
-            gait = "walk" if verb == "walk" else verb
+            # Keep held props steady in front when walking instead of swinging the arm overhead
+            holding_now = d["who"] in open_holds and open_holds[d["who"]][1] <= t + 0.05 <= open_holds[d["who"]][2]
+            gait = "carry" if (verb == "walk" and holding_now) else ("walk" if verb == "walk" else verb)
             W.walk(a, t, d["to"][0], d["to"][1], scene=S, gait=gait, stop_at_end=d.get("stop", verb != "run"))
             walkers.append((t, a))
             if d.get("plow"):                        # sunk and moving: floor chunks and dust kick up along the path
@@ -589,10 +851,92 @@ def build_beat(plan, i):
             t_end = at(d["until"]) if "until" in d else dur
             item = d.get("item", "phone")
             hold_item(a, item, t, t_end)
+            open_holds[d["who"]] = a.held[-1]
             if item not in ("phone", "camera") and d.get("arm") != "down":   # classic Roblox tool hold
                 A.pose(a, t, {"rarm.swing": 88, "rarm.raise": -4}, face=d.get("face"))
                 if t_end < dur - 0.2:
                     A.pose(a, t_end, {"rarm.swing": 0, "rarm.raise": 0})
+        elif verb in ("set_down", "put_down"):       # deliberate bend + release held prop onto floor
+            active = open_holds.pop(d["who"], None)
+            item = d.get("item") or (active[0] if active else None)
+            if not item:
+                raise ValueError("beat %d: %s for %r needs 'item' or an active held item" % (i, verb, d["who"]))
+            if active is not None:
+                active[2] = round(t, 3)
+            else:
+                hold_item(a, item, max(0.0, t - 0.35), t)
+            ax, ay = a.value("root.x", t), a.value("root.y", t)
+            if d.get("pos"):
+                px, py, pz = (list(d["pos"]) + [0.05])[:3]
+                W.face(a, max(0.0, t - 0.42), px, py, scene=S)
+            else:
+                yw = math.radians(a.value("root.yaw", t))
+                px, py, pz = ax - math.sin(yw) * 1.45, ay + math.cos(yw) * 1.45, 0.05
+            W.release(a, max(0.0, t - 0.30))
+            A.set_down(a, t, side=d.get("side", "r"), face=d.get("face"), scene=S)
+            nm = d.get("name", item.replace("_", " "))
+            said = any(w and re.search(r"\b%s" % re.escape(w), b["text"].lower()) for w in nm.lower().split())
+            lp = dict(kind="lib", prop=item, name=nm, said=said, pos=(px, py, pz),
+                      yaw=d.get("yaw", a.value("root.yaw", t)), scale=d.get("scale", 1.0),
+                      size=tuple(v * d.get("scale", 1.0) for v in propinfo.size(item)),
+                      vis=[[0.0, False], [round(t, 3), True]])
+            S.props.append(lp)
+            carried_world_props[item] = lp
+            S.effect(t, "sfx", name=d.get("sfx", "hit_soft_light"), gain=d.get("gain", 0.45))
+            S.effect(t, "dust", pos=(px, py, pz), n=3, spread=0.8, size=0.25)
+            actions.append((t, a))
+        elif verb in ("pick_up", "grab"):            # deliberate reach + lift prop from world into hand
+            item = d["item"]
+            t_end = at(d["until"]) if "until" in d else dur
+            if d.get("pos"):
+                px, py = d["pos"][0], d["pos"][1]
+                W.face(a, max(0.0, t - 0.42), px, py, scene=S)
+            elif item in carried_world_props:
+                px, py = carried_world_props[item]["pos"][:2]
+                W.face(a, max(0.0, t - 0.42), px, py, scene=S)
+            W.release(a, max(0.0, t - 0.30))
+            A.pick_up(a, t, side=d.get("side", "r"), face=d.get("face"), scene=S)
+            hold_item(a, item, t, t_end)
+            open_holds[d["who"]] = a.held[-1]
+            if item in carried_world_props:
+                vis = carried_world_props[item].setdefault("vis", [[0.0, True]])
+                vis.append([round(t, 3), False])
+            S.effect(t, "sfx", name=d.get("sfx", "cloth"), gain=d.get("gain", 0.4))
+            actions.append((t, a))
+        elif verb == "knock":                        # distinct door knocks with exact contact-synced wood_knock SFX
+            count = int(d.get("count", 3))
+            interval = float(d.get("interval", 0.30))
+            if d.get("target_xy"):
+                tx, ty = d["target_xy"][0], d["target_xy"][1]
+                W.face(a, max(0.0, t - 0.38), tx, ty, scene=S)
+            W.release(a, max(0.0, t - 0.26))
+            contacts = A.knock(a, t, count=count, interval=interval, side=d.get("side", "r"),
+                               face=d.get("face"), scene=S)
+            sfx_name = d.get("sfx", "wood_knock")
+            gain = float(d.get("gain", 0.85))
+            for tk in contacts:
+                ax, ay = a.value("root.x", tk), a.value("root.y", tk)
+                yw = math.radians(a.value("root.yaw", tk))
+                hx, hy = ax - math.sin(yw) * 1.4, ay + math.cos(yw) * 1.4
+                S.effect(tk, "sfx", name=sfx_name, gain=gain)
+                S.effect(tk, "impact", pos=(hx, hy, 3.6), radius=0.55, n=4, frames=2)
+            actions.append((contacts[0], a))
+        elif verb == "react":                        # readable setup + reaction + hold after a trigger
+            look_xy = None
+            la = d.get("look_at")
+            if isinstance(la, (list, tuple)) and len(la) >= 2:
+                look_xy = (la[0], la[1])
+            elif isinstance(la, str) and la.startswith("prop:"):
+                pn = la[5:].lower()
+                for pr in S.props:
+                    if pn in ((pr.get("name") or "").lower(), (pr.get("prop") or "").lower()):
+                        look_xy = pr["pos"][:2]
+                        break
+            elif isinstance(la, str) and la in actors:
+                look_xy = (actors[la].value("root.x", t), actors[la].value("root.y", t))
+            A.react(a, t, style=d.get("style", "surprise"), look_xy=look_xy,
+                    hold=float(d.get("hold", 0.8)), face=d.get("face"), scene=S)
+            reactions.append((t, a))
         elif verb == "selfie":                       # arm up, flash, click, sinks a notch
             A.pose(a, t - 0.25, {"rarm.swing": 150, "rarm.raise": -12, "head.nod": -12, "larm.swing": 0},
                    face=d.get("face", "smug"))
@@ -792,7 +1136,7 @@ def build_beat(plan, i):
             U.alive_layer(a, 0.0, dur)               # busy characters never freeze between actions
     # held reaction poses relax back to rest after ~1.6 s unless something else moves the arms first
     UPPER = ("pose", "point", "wave", "shock", "selfie", "photo", "hold", "eat", "give", "sit", "lie", "sleep",
-             "ride", "loop", "fall", "drop", "fall_back")
+             "ride", "loop", "fall", "drop", "fall_back", "set_down", "put_down", "pick_up", "grab", "knock", "react")
     evs = [(at(d.get("at", 0.0)), d) for d in b.get("do", []) if d.get("do") in UPPER and "who" in d]
     for t_, d in evs:
         if d["do"] != "pose" or d.get("keep"):
@@ -849,7 +1193,7 @@ def build_beat(plan, i):
         said = bool(nm) and any(re.search(r"\b%s" % re.escape(w), b["text"].lower()) for w in nm.lower().split())
         S.props.append(dict(kind="box", pos=tuple(pr["pos"]), size=tuple(pr["size"]), color=pr.get("color", "#a3a2a5"),
                             yaw=pr.get("yaw", 0), name=nm, said=said))
-    # extras
+    # extras (seeded consistently across cuts in the same location + top-level plan seed)
     info = setinfo.get(S.set)
     life = b.get("life", [4, 2] if info.get("lanes") else [0, 0])
     if life[0] or life[1]:
@@ -857,10 +1201,11 @@ def build_beat(plan, i):
         ys = [a.value("root.y", 0) for a in actors.values()] or [0]
         ko = (min(xs) - 8, min(ys) - 4, max(xs) + 8, max(ys) + 4)
         avoid = tuple(set(cast.values()))           # extras never look like a story character
+        loc_seed = b.get("_loc_seed", 11 + i)
         if life[0]:
-            crowd.walkers(S, 0.0, dur, n=life[0], seed=11 + i, keep_out=ko, avoid=avoid)
+            crowd.walkers(S, 0.0, dur, n=life[0], seed=11 + loc_seed, keep_out=ko, avoid=avoid)
         if life[1]:
-            crowd.groups(S, 0.0, dur, n=life[1], seed=61 + i, avoid=avoid)
+            crowd.groups(S, 0.0, dur, n=life[1], seed=61 + loc_seed, avoid=avoid)
     if b.get("bus") is not None:
         bus_pass(S, at(b["bus"]), direction=b.get("bus_dir", 1))
     for name, tt, g in b.get("sfx", []):
@@ -915,7 +1260,7 @@ def build_beat(plan, i):
             if "punch" in sh:
                 C.punch(c, at(sh["punch"]), sh.get("punch_amount", 0.13))
     else:
-        _auto_shots(S, i, group, falls, walkers, reactions, dur)
+        _auto_shots(S, i, group, falls, walkers, reactions + actions, dur)
     return S
 
 

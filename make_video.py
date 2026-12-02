@@ -149,10 +149,17 @@ def cmd_check(a):
     bad = 0
     sys.path.insert(0, os.path.join(B, "tools"))
     pp = os.path.join(d, "plan.json")
+    bad_beats = set()
     if os.path.exists(pp):                  # the picture shows what the line says (user rule 2026-11-19)
         sys.path.insert(0, os.path.join(B, "tools"))
         import picture_check
-        for i, missing, waived, warn in picture_check.check_plan(json.load(open(pp, encoding="utf8"))):
+        import plan_story
+        plan_data = json.load(open(pp, encoding="utf8"))
+        for bi, msg in plan_story.validate_plan(plan_data):
+            bad += 1
+            bad_beats.add(bi)
+            print("beat %2d ACTION: %s" % (bi, msg))
+        for i, missing, waived, warn in picture_check.check_plan(plan_data):
             for word, need in missing:
                 bad += 1
                 print("beat %2d PICTURE: the line says %r but the beat stages none of: %s" % (i, word, need))
@@ -162,6 +169,9 @@ def cmd_check(a):
                 print("beat %2d picture warning: %s" % (i, x))
     for i, seg in enumerate(st.SEGMENTS):
         name, t0, t1, set_name = seg[:4]
+        if i in bad_beats:
+            print("beat %2d %-14s %5.2f-%5.2f %-16s skipped (fix ACTION errors above)" % (i, name, t0, t1, set_name))
+            continue
         os.environ["SEG"] = str(i)
         S = st.build(i)
         msgs = []
@@ -189,7 +199,10 @@ def cmd_check(a):
 
 def _render(a, extra):
     d = clip_dir(a.name)
-    subprocess.run([sys.executable, os.path.join(B, "tools", "story_render.py"), d] + extra, check=True)
+    cmd = [sys.executable, os.path.join(B, "tools", "story_render.py"), d] + extra
+    if getattr(a, "device", None):
+        cmd += ["--device", a.device]
+    subprocess.run(cmd, check=True)
 
 
 def cmd_demo(a):
@@ -239,6 +252,7 @@ def main():
     ap.add_argument("--jobs", default=None)
     ap.add_argument("--redo", action="store_true", help="voice: make a new voice even if one exists")
     ap.add_argument("--final", action="store_true", help="demo: full quality 1080x1920")
+    ap.add_argument("--device", choices=["auto", "gpu", "cpu"], default=None, help="override render device")
     a = ap.parse_args()
     if a.cmd == "cast":
         return cmd_cast()

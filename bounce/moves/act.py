@@ -520,3 +520,135 @@ def loop(a, t0, t1, kind="scrub", scene=None):
         a.move(tt, 2 * F, {"torso.roll": 0, "head.tilt": 0})
         return t1
     raise ValueError(kind)
+
+
+# ------------------------------------------------------------------ physical staging actions (knock, set_down, pick_up, react)
+
+def knock(a, t, count=3, interval=0.30, side="r", face=None, scene=None):
+    """Distinct door knocks with setup, wind-up, forward hand contact, recoil, and settle.
+    Returns list of exact contact timestamps [t, t + interval, ...] for audio/impact sync."""
+    arm = side + "arm"
+    other = ("l" if side == "r" else "r") + "arm"
+    if face:
+        a.face(max(0.0, t - 2 * F), face)
+    t_setup = max(0.0, t - 0.24)
+    a.move(t_setup, 0.14, _legs_comp({
+        arm + ".swing": 72.0, arm + ".raise": -8.0, arm + ".twist": 0.0,
+        other + ".swing": 10.0, other + ".raise": 4.0,
+        "torso.pitch": 5.0, "head.nod": 2.0,
+    }), ease="smooth")
+    contacts = []
+    for k in range(max(1, int(count))):
+        tk = t + k * float(interval)
+        contacts.append(tk)
+        tw = max(t_setup + 0.05, tk - 0.10)
+        a.move(tw, 0.06, _legs_comp({
+            arm + ".swing": 54.0, arm + ".raise": -10.0, arm + ".twist": -4.0,
+            "torso.pitch": 2.0, "head.nod": -2.0,
+        }), ease="smooth")
+        a.move(tk - 0.04, 0.04, _legs_comp({
+            arm + ".swing": 116.0, arm + ".raise": -4.0, arm + ".twist": 6.0,
+            "torso.pitch": 11.0, "head.nod": 5.0,
+        }), ease="in")
+        a.move(tk + 0.02, 0.08, _legs_comp({
+            arm + ".swing": 66.0, arm + ".raise": -8.0, arm + ".twist": 0.0,
+            "torso.pitch": 4.0, "head.nod": 0.0,
+        }), ease="out")
+    t_end = contacts[-1] + 0.20
+    a.move(t_end, 0.20, _legs_comp({
+        arm + ".swing": 0.0, arm + ".raise": 4.0, arm + ".twist": 0.0,
+        other + ".swing": 0.0, other + ".raise": 4.0,
+        "torso.pitch": 0.0, "head.nod": 0.0,
+    }), ease="smooth")
+    return contacts
+
+
+def set_down(a, t, side="r", face=None, scene=None):
+    """Deliberate set-down: crouch + reach down to contact at t, release prop, straighten cleanly.
+    Returns settle time."""
+    arm = side + "arm"
+    other = ("l" if side == "r" else "r") + "arm"
+    if face:
+        a.face(max(0.0, t - 2 * F), face)
+    z0 = a.ch["root.z"].sample(max(0.0, t - 0.30))
+    t0 = max(0.0, t - 0.28)
+    a.move(t0, 0.24, _legs_comp({
+        "root.z": z0 - 0.22, "torso.pitch": 42.0, "head.nod": 24.0,
+        arm + ".swing": 52.0, arm + ".raise": -6.0, arm + ".twist": 4.0,
+        other + ".swing": 34.0, other + ".raise": 4.0,
+    }), ease="smooth")
+    a.move(t, 0.08, _legs_comp({
+        "root.z": z0 - 0.14, "torso.pitch": 36.0, "head.nod": 20.0,
+        arm + ".swing": 46.0,
+    }), ease="out")
+    a.move(t + 0.12, 0.26, _legs_comp({
+        "root.z": z0, "torso.pitch": 0.0, "head.nod": 0.0,
+        arm + ".swing": 0.0, arm + ".raise": 4.0, arm + ".twist": 0.0,
+        other + ".swing": 0.0, other + ".raise": 4.0,
+    }), ease="smooth")
+    return t + 0.38
+
+
+def pick_up(a, t, side="r", face=None, scene=None):
+    """Deliberate reach-and-grab: bend down to contact at t, lift prop into carry hold with weight dip.
+    Returns settle time."""
+    arm = side + "arm"
+    other = ("l" if side == "r" else "r") + "arm"
+    if face:
+        a.face(max(0.0, t - 2 * F), face)
+    z0 = a.ch["root.z"].sample(max(0.0, t - 0.30))
+    t0 = max(0.0, t - 0.28)
+    a.move(t0, 0.24, _legs_comp({
+        "root.z": z0 - 0.22, "torso.pitch": 42.0, "head.nod": 24.0,
+        arm + ".swing": 52.0, arm + ".raise": -6.0, arm + ".twist": 4.0,
+        other + ".swing": 24.0, other + ".raise": 4.0,
+    }), ease="smooth")
+    weight(a, t + 0.04, 0.09)
+    a.move(t + 0.06, 0.26, _legs_comp({
+        "root.z": z0, "torso.pitch": 0.0, "head.nod": 0.0,
+        arm + ".swing": 88.0, arm + ".raise": -4.0, arm + ".twist": 0.0,
+        other + ".swing": 0.0, other + ".raise": 4.0,
+    }), ease="smooth")
+    return t + 0.34
+
+
+def react(a, t, style="surprise", look_xy=None, hold=0.8, face=None, scene=None):
+    """Readable character reaction with subtle anticipation head-turn/weight-shift and held expression."""
+    turn = 0.0
+    if look_xy is not None:
+        turn = max(-35.0, min(35.0, -_local_angle(a, t, look_xy) * 0.55))
+    t_pre = max(0.0, t - 0.14)
+    a.move(t_pre, 0.10, {"head.turn": turn, "torso.twist": turn * 0.3}, ease="smooth")
+    if style == "shock":
+        end = shock(a, t, face=face or "shock", scene=scene)
+        a.move(end + 0.05, 0.12, {"head.turn": turn * 0.7}, ease="smooth")
+        return max(end, t + hold)
+    if style == "look_down":
+        a.face(t, face or "shock")
+        weight(a, t, 0.08)
+        a.move(t, 0.14, _legs_comp({
+            "torso.pitch": 12.0, "head.nod": 22.0, "head.turn": turn, "torso.twist": turn * 0.35,
+            "larm.swing": 36.0, "rarm.swing": 36.0, "larm.raise": 18.0, "rarm.raise": 18.0,
+        }), ease="smooth")
+        t_up = t + max(0.45, hold * 0.6)
+        a.move(t_up, 0.18, _legs_comp({
+            "torso.pitch": -4.0, "head.nod": -4.0, "head.turn": turn * 0.3,
+            "larm.swing": 54.0, "rarm.swing": 54.0, "larm.raise": 28.0, "rarm.raise": 28.0,
+        }), ease="smooth")
+        return t + hold
+    if style == "curious":
+        a.face(t, face or "confused")
+        weight(a, t, 0.06)
+        a.move(t, 0.16, _legs_comp({
+            "head.tilt": 14.0, "head.turn": turn, "torso.twist": turn * 0.25,
+            "rarm.swing": 110.0, "rarm.twist": 38.0, "larm.swing": 8.0,
+        }), ease="smooth")
+        return t + hold
+    # default: surprise / happy readable reaction
+    a.face(t, face or ("happy" if style == "happy" else "shock"))
+    weight(a, t, 0.09)
+    a.move(t, 0.14, _legs_comp({
+        "torso.pitch": -6.0, "head.nod": -6.0, "head.turn": turn, "torso.twist": turn * 0.3,
+        "larm.swing": 54.0, "rarm.swing": 54.0, "larm.raise": 28.0, "rarm.raise": 28.0,
+    }), ease="smooth")
+    return t + hold

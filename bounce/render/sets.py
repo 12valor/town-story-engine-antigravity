@@ -56,7 +56,7 @@ LOOKS = {
     "interior": dict(
         exposure=0.7, sat=0.85, contrast=-0.06, lift=(0.035, 0.012, 0.02),
         bloom=0.4, bloom_threshold=0.85, bloom_size=0.5,
-        haze=None,
+        haze=None, bg_color="#efe6ea",
         dof=((16.0, 0.0), (10.0, 2.0), (5.5, 4.0)),
         sun=dict(energy=1.8, elev=60.0, az=-20.0, color="#fff4ec", angle=6.0),
         ambient=dict(color="#f2e4ec", strength=0.9),
@@ -64,19 +64,19 @@ LOOKS = {
 }
 LOOKS["hall"] = dict(          # school interiors: bright even fluorescent key, clean whites, colour from the props
     exposure=0.05, sat=1.05, contrast=0.04, lift=(0.0, 0.0, 0.0),
-    bloom=0.35, bloom_threshold=0.92, bloom_size=0.5, haze=None,
+    bloom=0.35, bloom_threshold=0.92, bloom_size=0.5, haze=None, bg_color="#e8e1d5",
     dof=((16.0, 0.0), (10.0, 2.5), (5.5, 5.0)),
     sun=dict(energy=0.0, elev=70.0, az=-30.0, color="#fff6ea", angle=8.0, shadow=False),
     ambient=dict(color="#eef0ff", strength=0.55), lights=1.0)
 LOOKS["hall_night"] = dict(    # same rooms after hours: lights off, moonlight through the windows, exit signs
     exposure=0.0, sat=1.1, contrast=0.08, lift=(0.0, 0.0, 0.0),
-    bloom=0.6, bloom_threshold=0.85, bloom_size=0.6, haze=None,
+    bloom=0.6, bloom_threshold=0.85, bloom_size=0.6, haze=None, bg_color="#182038",
     dof=((16.0, 1.5), (10.0, 5.0), (5.5, 8.0)),
     sun=dict(energy=0.0, elev=40.0, az=40.0, color="#9fb4ff", angle=4.0, shadow=False),
     ambient=dict(color="#5a6cc0", strength=0.9), lights=0.4, night=True)
 LOOKS["room"] = dict(          # bedroom: warm lamp + window daylight
     exposure=0.3, sat=1.05, contrast=0.04, lift=(0.01, 0.0, 0.0),
-    bloom=0.4, bloom_threshold=0.9, bloom_size=0.5, haze=None,
+    bloom=0.4, bloom_threshold=0.9, bloom_size=0.5, haze=None, bg_color="#e6e2dc",
     dof=((16.0, 0.0), (10.0, 3.0), (5.5, 5.5)),
     sun=dict(energy=0.0, elev=40.0, az=-30.0, color="#fff1dc", angle=4.0, shadow=False),
     ambient=dict(color="#f6ecf0", strength=0.6), lights=1.0)
@@ -103,8 +103,11 @@ def look_for(set_name, override=None):
     if set_name not in SET_LOOK and os.path.exists(jp):
         import json
         base = json.load(open(jp, encoding="utf8")).get("look", base)
+    indoor_default = base in ("hall", "hall_night", "room", "interior")
     if isinstance(override, str):
-        base, override = override, None
+        # Keep enclosed indoor sets from receiving an outdoor 4.5-energy sun through cutaway walls
+        base = "hall_night" if (override == "night" and indoor_default) else override
+        override = None
     lk = {k: (dict(v) if isinstance(v, dict) else v) for k, v in LOOKS[base].items()}
     lk["name"] = base
     for k, v in (override or {}).items():
@@ -616,7 +619,11 @@ def sky(scene, kind, lk):
         col = mixc(math("MULTIPLY", cloud, 0.95), col, shade)
     cam_bg = nt.nodes.new("ShaderNodeBackground")
     cam_bg.inputs["Strength"].default_value = 1.0
-    L(col, cam_bg.inputs["Color"])
+    if lk.get("bg_color"):
+        # Enclosed interiors: never leak an outdoor blue sky behind cutaway walls/ceilings
+        cam_bg.inputs["Color"].default_value = hexcol(lk["bg_color"])
+    else:
+        L(col, cam_bg.inputs["Color"])
     amb = lk["ambient"]
     light_bg = nt.nodes.new("ShaderNodeBackground")
     light_bg.inputs["Color"].default_value = hexcol(amb["color"])

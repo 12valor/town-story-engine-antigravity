@@ -34,6 +34,18 @@ def _evidence(b):
         if v == "hold":
             ev.add("held:" + d.get("item", "phone"))
             ev.add("held:*")
+        if v == "pick_up" or v == "grab":
+            item = d.get("item", "")
+            ev.update({"verb:pick_up", "verb:grab", "held:*"} | ({"held:" + item, "prop:" + item} if item else set()))
+        if v in ("set_down", "put_down"):
+            item = d.get("item", "")
+            ev.update({"verb:set_down", "verb:put_down"} | ({"prop:" + item} if item else set()))
+        if v == "knock":
+            ev.add("verb:knock")
+        if v == "react":
+            ev.add("verb:react")
+            if d.get("style"):
+                ev.add("face:" + d["style"])
         if v == "selfie":
             ev.add("held:phone")
             if d.get("sink", 0.3):
@@ -105,8 +117,8 @@ def check_beat(b):
         else:
             missing.append((hit, " or ".join(e["need"])))
     for d in b.get("do", []):
-        if d.get("do") == "hold" and d.get("item", "phone") not in RENDERABLE_HELD:
-            warn.append("held item %r is not built in the renderer yet (only %s)" % (d.get("item"), sorted(RENDERABLE_HELD)))
+        if d.get("do") in ("hold", "pick_up", "grab") and d.get("item", "phone") not in RENDERABLE_HELD:
+            missing.append((str(d.get("item")), "renderable hand prop in propinfo.HAND"))
     for p in b.get("props", []):
         if p.get("name") and not (p.get("prop") or p.get("kind") == "model" or p.get("model")):
             warn.append("prop %r is a plain box (looks like a placeholder)" % p["name"])

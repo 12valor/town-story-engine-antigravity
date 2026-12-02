@@ -385,6 +385,8 @@ def frame(S, subject, t, size="medium", height="chest", az=0.0, fov=None, side=0
     if backing:
         caz = _backing_az(S, tgt, caz, fov)
     tanh_ = math.tan(math.radians(fov) / 2)
+    import setinfo
+    ceil = setinfo.get(getattr(S, "set", "baseplate")).get("ceiling")
     e = {"high": P["high_el"], "top": P["top_el"], "ground": -12.0}.get(height, 0.0) if el is None else el
     for _ in range(3):                                  # el and distance depend on each other: iterate
         ev, eh, cu, cr = _extent(pts, caz, e)
@@ -403,6 +405,10 @@ def frame(S, subject, t, size="medium", height="chest", az=0.0, fov=None, side=0
             elif height in P["level_el"]:          # chest/shoulder read as LEVEL: the camera rises with the aim
                 lo, hi = P["level_el"][height]
                 e = max(lo, min(hi, e))
+        if ceil and el is None and height != "top":
+            # Keep indoor high/wide cameras under the ceiling so ceiling cutaway never pops in mid-location
+            max_sin = max(-0.2, min(0.95, (ceil - 1.0 - tgt[2]) / max(1e-6, dist)))
+            e = min(e, math.degrees(math.asin(max_sin)))
     vh = 2 * dist * tanh_
     ev, eh, cu, cr = _extent(pts, caz, e)
     _, _, up = _basis((0, 0, 0), tuple(-x for x in _u(caz, e)))

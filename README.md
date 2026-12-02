@@ -31,8 +31,8 @@ tutorial, you can upgrade from the folder you already have. If you’re new, sta
    a backup.
 
 You don’t need to download the ZIP manually or run fresh setup first. The upgrade downloads the new engine files and
-reuses your working Python, Blender, FFmpeg, and compatible Python packages, including PyTorch if needed. If anything is
-missing or incompatible, Antigravity should ask before installing it.
+reuses your working Python, Blender, FFmpeg, GPU tools/drivers, and compatible Python packages, including PyTorch if
+needed. If anything is missing or incompatible, Antigravity should ask before installing it.
 
 ### New to Town Story Engine?
 
@@ -40,17 +40,23 @@ missing or incompatible, Antigravity should ask before installing it.
 2. On Windows, right-click the downloaded ZIP and select **Extract All**.
 3. Open the extracted folder that contains `README.md`, `AGENTS.md`, and `make_video.py` in Antigravity.
 4. In the agent chat, run `/town-setup`. Review any prompts to install missing tools.
-5. Play `bounce/clips/demo/out.mp4` with sound. When setup succeeds, Antigravity will show the available slash commands
-   and an example for each.
+   - **GPU check:** `/town-setup` checks whether Blender can actually render on your GPU with a tiny test render before
+     enabling it. A supported GPU is optional—if none is usable, setup automatically falls back to CPU. To choose CPU
+     yourself (or re-run auto-detection), set `"render_device": "cpu"` (or `"auto"`) in `settings.json`, run
+     `.\setup-windows.ps1 -Setup -RenderDevice cpu`, pass `--device cpu` to `make_video.py`, or set
+     `TSE_RENDER_DEVICE=cpu`.
+5. Play `bounce/clips/demo/out.mp4` with sound. When setup succeeds, Antigravity will show the render device, available
+   slash commands, and an example for each.
 
 ### Upgrade instructions for Antigravity
 
 Treat the currently open folder as the old installation. Confirm that it contains `make_video.py`, then download the
 source ZIP from the updated repo URL and extract it into a new sibling folder. Leave the old installation unchanged.
 
-Reuse working tools and compatible packages. Do not move, copy, or modify the old `.venv`. If a dependency is missing or
-incompatible, explain what needs to change and ask before installing anything. Copy compatible stories, custom assets,
-and settings without overwriting originals or exposing credentials.
+Reuse working tools, GPU drivers/tools, and compatible packages without reinstalling them. Do not move, copy, or modify
+the old `.venv`. If a dependency is missing or incompatible, explain what needs to change and ask before installing
+anything. Copy compatible stories, custom assets, and settings (including any explicit `render_device` choice such as
+CPU) without overwriting originals or exposing credentials.
 
 Test the updated engine with a fresh narrated preview. Report the new folder and preview paths, and list the slash
 commands you can verify once the new workspace is open. If the test fails, report the blocker and leave the old
@@ -105,11 +111,14 @@ If you prefer running setup or the demo directly in PowerShell from the extracte
 `make_video.py`):
 
 ```powershell
-# 1. Check dependencies only (read-only; writes no files and installs nothing)
+# 1. Check dependencies & Blender GPU support only (read-only; no files written, no render, no installs)
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1
 
-# 2. Create/reuse project .venv, install requirements.txt, and create missing settings.json / keys.env
+# 2. Create/reuse .venv, install requirements.txt, create missing settings.json/keys.env, and verify GPU/CPU
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup
+
+# Optional: force CPU instead of GPU auto-detection (saved to settings.json as "render_device": "cpu")
+powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -RenderDevice cpu
 
 # Optional: also approve installing missing Python/FFmpeg/Blender via WinGet during setup
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -InstallSystemTools
@@ -117,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -InstallSyst
 # Optional: also install the free offline Kokoro voice inside .venv (~340 MB download)
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -Kokoro
 
-# 3. Render the demo video -> bounce\clips\demo\out.mp4
+# 3. Render the demo video -> bounce\clips\demo\out.mp4 (add --device cpu to override per run)
 .\.venv\Scripts\python.exe make_video.py demo
 ```
 

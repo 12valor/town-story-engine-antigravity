@@ -12,6 +12,7 @@ changes Windows execution policy.
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup
+powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -RenderDevice cpu
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -InstallSystemTools
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -Kokoro
 #>
@@ -19,7 +20,9 @@ powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -Kokoro
 param(
     [switch]$Setup,
     [switch]$InstallSystemTools,
-    [switch]$Kokoro
+    [switch]$Kokoro,
+    [ValidateSet("", "auto", "gpu", "cpu")]
+    [string]$RenderDevice = ""
 )
 
 Set-StrictMode -Version Latest
@@ -34,6 +37,7 @@ $SettingsExample = Join-Path $Root "settings.example.json"
 $KeysPath = Join-Path $Root "keys.env"
 $KeysExample = Join-Path $Root "keys.example.env"
 $SetupCheckPy = Join-Path $Root "setup_check.py"
+$RenderDevicePy = Join-Path $Root "render_device.py"
 
 $Missing = [System.Collections.Generic.List[string]]::new()
 $RestartNeeded = $false
@@ -376,11 +380,54 @@ if ($Setup) {
     }
 }
 
-# 5. Run read-only setup_check.py using .venv Python when available
+# 5. Blender GPU detection (read-only on check; tiny test render on explicit -Setup)
+$RenderSummary = $null
+$probePython = if ($venvPyInfo -and $venvPyInfo.Ok) { $VenvPython } elseif ($sysPyInfo -and $sysPyInfo.Ok) { $sysPyInfo.Exe } else { $null }
+if ($probePython -and $bl.Found -and $bl.Major -ge 4 -and (Test-Path -LiteralPath $RenderDevicePy -PathType Leaf)) {
+    try {
+        if ($Setup) {
+            Write-Host "  Checking Blender GPU rendering support (project engine, tiny test render if auto)..."
+            $rdArgs = @($RenderDevicePy, "--configure", "--blender", $bl.Path, "--json")
+            if ($RenderDevice) { $rdArgs += @("--device", $RenderDevice) }
+            $rdOut = & $probePython @rdArgs 2>$null
+            if ($LASTEXITCODE -eq 0 -and $rdOut) {
+                $rdObj = (($rdOut | Select-Object -Last 1) | ConvertFrom-Json)
+                $RenderSummary = [string]$rdObj.summary
+                if ($rdObj.device -eq "gpu") {
+                    Write-Ok $RenderSummary
+                } else {
+                    Write-Info "$RenderSummary (GPU is optional)"
+                }
+            } else {
+                $RenderSummary = "Render device: CPU [GPU detection failed; falling back to CPU]"
+                Write-Info $RenderSummary
+            }
+        } else {
+            $rdOut = & $probePython $RenderDevicePy --check --blender $bl.Path --json 2>$null
+            if ($LASTEXITCODE -eq 0 -and $rdOut) {
+                $rdObj = (($rdOut | Select-Object -Last 1) | ConvertFrom-Json)
+                $RenderSummary = [string]$rdObj.summary
+                if ($rdObj.configured -eq "cpu") {
+                    $detNote = if ($rdObj.supported) { " (Blender detects GPU: $($rdObj.gpu_name) / $($rdObj.backend))" } else { "" }
+                    Write-Ok "$RenderSummary$detNote"
+                } elseif ($rdObj.supported) {
+                    Write-Ok "$RenderSummary (detected by Blender; verified during -Setup)"
+                } else {
+                    Write-Info "$RenderSummary (GPU is optional)"
+                }
+            }
+        }
+    } catch {
+        $RenderSummary = "Render device: CPU [GPU check encountered an error; GPU is optional]"
+        Write-Info $RenderSummary
+    }
+}
+
+# 6. Run read-only setup_check.py using .venv Python when available
 if ($venvPyInfo -and $venvPyInfo.Ok) {
     Write-Host ""
     Write-Host "Running read-only verification via .venv\Scripts\python.exe setup_check.py..."
-    & $VenvPython "$SetupCheckPy"
+    & $VenvPython "$SetupCheckPy" --skip-gpu
     $checkExit = $LASTEXITCODE
     if ($checkExit -ne 0) {
         if ($Missing.Count -eq 0) { $Missing.Add("setup_check.py reported missing items") }
@@ -391,6 +438,7 @@ if ($venvPyInfo -and $venvPyInfo.Ok) {
 
 Write-Host ""
 if ($Missing.Count -gt 0 -or $RestartNeeded) {
+    if ($RenderSummary) { Write-Host $RenderSummary }
     Write-Host "NOT READY YET: $($Missing.Count) issue(s) to resolve."
     if ($RestartNeeded) {
         Write-Host "Restart note: Close and reopen Antigravity (or PowerShell) so newly installed tools are visible, then rerun setup."
@@ -400,6 +448,7 @@ if ($Missing.Count -gt 0 -or $RestartNeeded) {
     exit 1
 }
 
+if ($RenderSummary) { Write-Host $RenderSummary }
 Write-Host "ALL READY! Render the test video with:"
 Write-Host "  .\.venv\Scripts\python.exe make_video.py demo"
 exit 0

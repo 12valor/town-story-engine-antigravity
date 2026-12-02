@@ -31,19 +31,26 @@ if job["engine"] == "cycles":
     cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces = 6, 3, 3
     cy.transparent_max_bounces = 16
     try:
-        prefs = bpy.context.preferences.addons["cycles"].preferences
-        for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
-            try:
-                prefs.compute_device_type = kind
-                prefs.get_devices()
-                if any(d.type == kind for d in prefs.devices):
-                    for d in prefs.devices:
-                        d.use = d.type == kind
-                    cy.device = "GPU"
-                    print("DEVICE", kind)
-                    break
-            except Exception:
-                continue
+        if ROOT not in sys.path:
+            sys.path.insert(0, ROOT)
+        import render_device as _rd
+        if _rd.configured_device() == "cpu":
+            cy.device = "CPU"
+            print("DEVICE CPU (user override)")
+        else:
+            prefs = bpy.context.preferences.addons["cycles"].preferences
+            for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+                try:
+                    prefs.compute_device_type = kind
+                    prefs.get_devices()
+                    if any(d.type == kind for d in prefs.devices):
+                        for d in prefs.devices:
+                            d.use = d.type == kind
+                        cy.device = "GPU"
+                        print("DEVICE", kind)
+                        break
+                except Exception:
+                    continue
     except Exception as e:
         print("cpu render", e)
 else:

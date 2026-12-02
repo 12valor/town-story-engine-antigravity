@@ -199,7 +199,9 @@
    "need": [
     "prop:door",
     "verb:open_door",
+    "verb:knock",
     "set:school_hall",
+    "set:apartment_hall",
     "set:bedroom",
     "set:maze_deadend",
     "set:maze_exit",
@@ -379,6 +381,7 @@
    "need": [
     "set:school_hall",
     "set:school_hall_night",
+    "set:apartment_hall",
     "set:maze_hall",
     "set:maze_deadend"
    ]

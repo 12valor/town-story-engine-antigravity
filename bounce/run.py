@@ -62,6 +62,7 @@ def main():
     ap.add_argument("--sheet-only", action="store_true")
     ap.add_argument("--quality", default=None, help="preview | final (renderer default: auto by resolution)")
     ap.add_argument("--look", default=None, help="look preset override: day | night | interior")
+    ap.add_argument("--device", default=None, choices=["auto", "gpu", "cpu"], help="render device override")
     args = ap.parse_args()
 
     sc = load_scene(args.scene)
@@ -80,8 +81,16 @@ def main():
     if os.path.isdir(fdir) and not args.frames:
         for f in glob.glob(os.path.join(fdir, "*.png")):
             os.remove(f)
-    cmd = [blender_exe(), "-b", "--python", os.path.join(HERE, "render", "blender_render.py"), "--", bake, fdir,
-           "--res", args.res, "--samples", str(args.samples), "--blur", str(args.blur), "--dof", str(args.dof)]
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    import render_device
+    cfg = _settings().load()
+    req_dev = render_device.configured_device(cfg, args.device)
+    req_backend = cfg.get("render_backend", "")
+    cmd = ([blender_exe(), "-b"] + render_device.blender_cli_flags(req_dev, req_backend) +
+           ["--python", os.path.join(HERE, "render", "blender_render.py"), "--", bake, fdir,
+            "--res", args.res, "--samples", str(args.samples), "--blur", str(args.blur), "--dof", str(args.dof),
+            "--device", req_dev])
     if args.frames:
         cmd += ["--frames", args.frames]
     if args.quality:
@@ -93,6 +102,10 @@ def main():
         print(r.stdout[-4000:])
         print(r.stderr[-4000:])
         sys.exit("render failed")
+    dev_info = render_device._parse_tagged_json(r.stdout, "RENDER_DEVICE")
+    if dev_info:
+        print("RENDER_DEVICE", json.dumps(dev_info))
+        print(render_device.format_render_log(dev_info))
     import post
     post.captions(fdir, data)
     post.sheet(fdir, out, data["fps"])

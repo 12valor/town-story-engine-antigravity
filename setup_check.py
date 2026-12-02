@@ -136,6 +136,33 @@ def check_blender(fix):
     if major and major < 4:
         return bad("Blender %s is too old (need 4.2 or newer)" % ver, "Install the newest Blender from blender.org.")
     ok("Blender %s" % ver)
+    return exe
+
+
+def check_render_device(blender_exe, fix=False, device_override=None):
+    import render_device
+    if not blender_exe:
+        return None
+    if fix:
+        res = render_device.configure_render_device(blender_exe=blender_exe, override=device_override, write_settings=True)
+        if res["device"] == "gpu":
+            ok(res["summary"])
+        else:
+            note(res["summary"] + " (GPU is optional)")
+        return res
+    saved_dev, _ = render_device._saved_explicit_device()
+    probe = render_device.probe_gpu(blender_exe=blender_exe)
+    if saved_dev == "cpu":
+        det = " (Blender detects GPU: %s / %s)" % (probe["gpu_name"], probe["backend"]) if probe["supported"] else ""
+        ok("Render device: CPU [configured in settings.json]" + det)
+        return {"device": "cpu", "summary": render_device.format_summary("cpu", reason="configured in settings.json")}
+    if probe["supported"]:
+        summary = render_device.format_summary("gpu", probe["gpu_name"], probe["backend"])
+        ok(summary + " (detected by Blender; verified during --fix / -Setup)")
+        return {"device": "gpu", "summary": summary}
+    summary = render_device.format_summary("cpu", reason=probe["reason"])
+    note(summary + " (GPU is optional)")
+    return {"device": "cpu", "summary": summary}
 
 
 def check_voice(kokoro, fix=False):
@@ -200,6 +227,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fix", action="store_true")
     ap.add_argument("--kokoro", action="store_true")
+    ap.add_argument("--device", choices=["auto", "gpu", "cpu"], default=None)
+    ap.add_argument("--skip-gpu", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     print("\nChecking your computer for the Town Story Engine...\n")
     if a.fix or a.kokoro:
@@ -207,7 +236,10 @@ def main():
     check_python()
     check_packages(a.fix)
     check_ffmpeg(a.fix)
-    check_blender(a.fix)
+    blender_exe = check_blender(a.fix)
+    rd = None
+    if blender_exe and not a.skip_gpu:
+        rd = check_render_device(blender_exe, fix=a.fix, device_override=a.device)
     if not any("package" in p for p in problems):
         check_voice(a.kokoro, a.fix)
     check_extras()
@@ -217,6 +249,8 @@ def main():
         if not a.fix:
             print("Tip: run  python setup_check.py --fix  to install them automatically.")
         sys.exit(1)
+    if rd and rd.get("summary"):
+        print(rd["summary"])
     print("ALL READY! Make the test video with:  python make_video.py demo")
 
 

@@ -486,12 +486,13 @@ def bedroom(rng, lk):
     tb.box((5.5, 6.5, 2.05), (3.1, 2.1, 0.15), mat("toybox_lid", "#ffd166", 0.6))
     tb.cone((3.2, 6.8, 0.0), 0.8, 0.8, 1.6, mat("ball", "#06d6a0", 0.5), sides=12)
     tb.build()
+    lights = lk.get("lights", 1.0)
     C = Batch("room_ceiling")
     C.box((0, 0, H + 0.2), (2 * X + 40, 2 * Y + 40, 0.4), mat("ceiling", "#fbfbfb", 0.8))
-    C.cone((0.0, 0.0, H - 0.25), 1.6, 1.4, 0.25, emit_mat("ceil_lamp", "#fff7e8", 2.5), sides=20)
+    C.cone((0.0, 0.0, H - 0.25), 1.6, 1.4, 0.25, emit_mat("ceil_lamp", "#fff7e8", 2.5 * lights), sides=20)
     cutaway(C.build(shadows=False), (0, 0, H), (0, 0, -1))
-    area_light((0.0, 0.0, H - 0.4), (5.0, 5.0), 900.0, "#fff1e0", shadow=True, square=True)
-    area_light((7.0, -Y + 1.0, 5.6), (5.0, 4.4), 500.0, "#d9efff", shadow=False, rot=(math.radians(90), 0, 0))
+    area_light((0.0, 0.0, H - 0.4), (5.0, 5.0), 900.0 * lights, "#fff1e0", shadow=True, square=True)
+    area_light((7.0, -Y + 1.0, 5.6), (5.0, 4.4), 500.0 * lights, "#d9efff", shadow=False, rot=(math.radians(90), 0, 0))
 
 
 # ------------------------------------------------------------------ park

@@ -38,21 +38,21 @@ SETS = {
         spots=[(-16, -1.5, 30), (-13.5, -2.5, -60), (18, 2.5, 200), (20, 1.0, 130)]),
     "school_hall": dict(
         use="inside school: hallway, lockers, between classes, running in the hall, fire drill",
-        look="hall", surface="tile", ambience=("amb_school_hall", 28),
+        look="hall", surface="tile", ambience=("amb_school_hall", 28), ceiling=12.0,
         stage=(-50, -5.5, 50, 5.5), lanes=[(-60, -5.0, 60, -5.0), (-60, 4.6, 60, 4.6)],
         spots=[(-14, -6.2, 0), (-12.2, -6.0, -40), (15, -6.2, 20), (17, -6.1, -30), (24, 6.0, 180)]),
     "school_hall_night": dict(
         use="the school hallway after hours: empty, lights off, moonlight",
-        look="hall_night", surface="tile", ambience=("amb_house", 32),
+        look="hall_night", surface="tile", ambience=("amb_house", 32), ceiling=12.0,
         stage=(-50, -5.5, 50, 5.5), lanes=[], spots=[]),
     "cafeteria": dict(
         use="school cafeteria, lunch, lunch lady, food",
-        look="hall", surface="tile", ambience=("amb_school_hall", 26),
+        look="hall", surface="tile", ambience=("amb_school_hall", 26), ceiling=13.0,
         stage=(-14, -3, 14, 4), lanes=[(-30, 9.5, 30, 9.5), (-30, 3.5, -8, 3.5)],
         spots=[(-12, 6.5, 160), (12, 7.5, 200), (9.5, 7.0, 150)]),
     "bedroom": dict(
         use="kid's bedroom, mirror, getting ready, at home inside, thinking alone",
-        look="room", surface="wood", ambience=("amb_house", 34),
+        look="room", surface="wood", ambience=("amb_house", 34), ceiling=10.0,
         regions=[((-4.5, -6.5, 4.5, 2.5), "carpet")],
         stage=(-6, -8, 6, 6), lanes=[], spots=[]),
     "park": dict(
@@ -67,6 +67,15 @@ SETS = {
 SETLIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "render", "setlib")
 
 
+DEFAULT_CEILINGS = {
+    "apartment_hall": 11.0,
+    "dining_room": 11.0,
+    "doctor_office": 10.5,
+    "gym": 14.0,
+    "map_room": 11.0,
+}
+
+
 def _load_setlib():
     """Saved sets (render/setlib/<name>.json) join the catalogue, so a set built once is reused forever."""
     if not os.path.isdir(SETLIB):
@@ -78,7 +87,15 @@ def _load_setlib():
             d["lanes"] = [tuple(x) for x in d.get("lanes", [])]
             d["spots"] = [tuple(x) for x in d.get("spots", [])]
             d["regions"] = [(tuple(r[0]), r[1]) for r in d.get("regions", [])]
-            SETS.setdefault(f[:-5], d)
+            name = f[:-5]
+            if "ceiling" not in d and name in DEFAULT_CEILINGS:
+                d["ceiling"] = DEFAULT_CEILINGS[name]
+            SETS.setdefault(name, d)
+
+
+def is_indoor(name):
+    info = get(name)
+    return info.get("look") in ("hall", "hall_night", "room", "interior") or bool(info.get("ceiling"))
 
 
 def get(name):

@@ -36,11 +36,11 @@ Explain in one line that you are checking what is already installed (no files ch
   python3 setup_check.py
   ```
 
-Read the output carefully. It must stay check-only before explicit setup.
+Read the output carefully. It stays strictly check-only (no files written, no installs, no render) and reports what GPU/backend Blender detects, if any.
 
 ## Step 2: Handle missing system tools (ask first)
 
-Reuse working Python (3.10+), FFmpeg, and Blender installations already on the machine.
+Reuse working Python (3.10+), FFmpeg, Blender, and GPU drivers already on the machine. Do not install GPU drivers or GPU packages without asking.
 
 If Python, FFmpeg, or Blender is missing on Windows:
 1. List clearly which system tools are missing and what each one does:
@@ -62,12 +62,16 @@ Once missing system tools are either already present or approved by the user:
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -InstallSystemTools
   ```
+- Optional CPU override (skip GPU auto-selection and keep CPU as the project default):
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -RenderDevice cpu
+  ```
 - Optional offline voice (only if the user wants Kokoro offline voice, ~340 MB download):
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -Kokoro
   ```
 
-This creates or reuses `.venv`, installs `requirements.txt` into `.venv` only, creates `settings.json` and `keys.env` only if missing (preserving existing copies), and runs read-only `.\.venv\Scripts\python.exe setup_check.py`.
+This creates or reuses `.venv`, installs `requirements.txt` into `.venv` only, creates `settings.json` and `keys.env` only if missing (preserving existing copies and explicit device choices such as `"render_device": "cpu"`), runs a tiny Blender GPU test render if `"render_device"` is `"auto"` (falling back to CPU with a clear reason if no usable GPU is found or the test fails; never changing Blender's global preferences or switching render engines), and runs read-only verification.
 
 **If a tool was just installed but Antigravity cannot see it yet:**
 Do **not** reinstall it. Tell the user to close and reopen Antigravity (opening the same folder containing `AGENTS.md` and `make_video.py`), then run `/town-setup` again.
@@ -110,6 +114,7 @@ Only when every required dependency check and demo MP4 verification passed, send
 ### Setup complete
 
 - **Demo video:** `bounce\clips\demo\out.mp4` (open it in File Explorer to play it and check that the narration is audible — I can verify the audio stream exists, but I can't listen to it for you)
+- Render device: GPU [<name> / <backend>]   <!-- or: Render device: CPU [<reason>] -->
 - **Voice:** default free Microsoft voice via Edge TTS (no Claude Pro or ElevenLabs key needed)
 
 ### Available `/` commands
