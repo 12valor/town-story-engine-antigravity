@@ -44,7 +44,6 @@ BLUR = float(opt("--blur", 0.5))
 DOF = float(opt("--dof", 0))          # 0 = auto from the look, >0 fixed f-stop, <0 off
 FR = opt("--frames", None)
 QUALITY = opt("--quality", "auto")
-DEVICE = (opt("--device", "auto") or "auto").strip().lower()
 if QUALITY == "auto":
     QUALITY = "final" if (RES[0] >= 1080 or SAMPLES >= 32) else "preview"
 FACES = os.path.join(ROOT, "assets", "generated", "faces")
@@ -60,22 +59,6 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 _engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
 scene.render.engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in _engines else "BLENDER_EEVEE_NEXT"
-if hasattr(scene.render, "compositor_device"):
-    try:
-        scene.render.compositor_device = "CPU" if DEVICE == "cpu" else "GPU"
-    except Exception:
-        pass
-if DEVICE == "cpu":
-    for _attr in ("compositor_denoise_device",):
-        if hasattr(scene.render, _attr):
-            try:
-                setattr(scene.render, _attr, "CPU")
-            except Exception:
-                pass
-    try:
-        bpy.context.preferences.system.use_gpu_subdivision = False
-    except Exception:
-        pass
 scene.render.resolution_x, scene.render.resolution_y = RES
 scene.render.resolution_percentage = 100
 scene.render.fps = data["fps"]
@@ -662,33 +645,11 @@ print("LOOK", LOOK["name"], "quality", QUALITY, "dof", "auto" if DOF == 0 else D
 bpy.ops.render.render(animation=True)
 try:
     import gpu as _gpu
-    if ROOT not in sys.path:
-        sys.path.insert(0, ROOT)
-    import render_device as _rd
-    _backend = str(_gpu.platform.backend_type_get() or "")
-    _dtype = str(_gpu.platform.device_type_get() or "")
-    _vendor = str(_gpu.platform.vendor_get() or "")
-    _renderer = str(_gpu.platform.renderer_get() or "")
-    _comp = str(getattr(scene.render, "compositor_device", "CPU"))
-    _is_sw = _rd.is_software_renderer(_dtype, _renderer, _vendor)
-    if _is_sw:
-        _actual = "cpu"
-        _reason = ("silent GPU fallback: Blender used software renderer %s / %s" % (_renderer or "software", _backend)
-                   if DEVICE == "gpu" else "software renderer %s / %s" % (_renderer or "software", _backend))
-    elif DEVICE == "cpu":
-        _actual = "cpu"
-        _reason = "CPU override (compositor=%s; EEVEE display driver=%s / %s)" % (_comp, _renderer or "GPU", _backend)
-    else:
-        _actual = "gpu"
-        _reason = ""
     print("RENDER_DEVICE", json.dumps({
-        "actual": _actual, "requested": DEVICE, "name": _renderer, "backend": _backend,
-        "device_type": _dtype, "compositor": _comp, "engine": scene.render.engine, "reason": _reason,
+        "name": str(_gpu.platform.renderer_get() or ""),
+        "backend": str(_gpu.platform.backend_type_get() or ""),
+        "engine": scene.render.engine,
     }))
-except Exception as _e:
-    print("RENDER_DEVICE", json.dumps({
-        "actual": "cpu", "requested": DEVICE, "name": "", "backend": "", "device_type": "",
-        "compositor": str(getattr(scene.render, "compositor_device", "CPU")),
-        "engine": scene.render.engine, "reason": "could not query GPU platform (%s)" % _e,
-    }))
+except Exception:
+    pass
 print("RENDERED", scene.frame_start, scene.frame_end, "->", outdir)

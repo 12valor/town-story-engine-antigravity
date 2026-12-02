@@ -36,11 +36,11 @@ Explain in one line that you are checking what is already installed (no files ch
   python3 setup_check.py
   ```
 
-Read the output carefully. It stays strictly check-only (no files written, no installs, no render) and reports what GPU/backend Blender detects, if any.
+Read the output carefully. It stays strictly check-only (no files written, no installs, no render).
 
 ## Step 2: Handle missing system tools (ask first)
 
-Reuse working Python (3.10+), FFmpeg, Blender, and GPU drivers already on the machine. Do not install GPU drivers or GPU packages without asking.
+Reuse working Python (3.10+), FFmpeg, Blender, and existing graphics drivers already on the machine. Do not install graphics drivers or switch the render engine to Cycles.
 
 If Python, FFmpeg, or Blender is missing on Windows:
 1. List clearly which system tools are missing and what each one does:
@@ -62,21 +62,20 @@ Once missing system tools are either already present or approved by the user:
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -InstallSystemTools
   ```
-- Optional CPU override (skip GPU auto-selection and keep CPU as the project default):
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -RenderDevice cpu
-  ```
 - Optional offline voice (only if the user wants Kokoro offline voice, ~340 MB download):
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -Kokoro
   ```
 
-This creates or reuses `.venv`, installs `requirements.txt` into `.venv` only, creates `settings.json` and `keys.env` only if missing (preserving existing copies and explicit device choices such as `"render_device": "cpu"`), runs a tiny Blender GPU test render if `"render_device"` is `"auto"` (falling back to CPU with a clear reason if no usable GPU is found or the test fails; never changing Blender's global preferences or switching render engines), and runs read-only verification.
+This creates or reuses `.venv`, installs `requirements.txt` into `.venv` only, creates `settings.json` and `keys.env` only if missing (preserving existing copies), and renders **one tiny EEVEE test frame** using the same Blender executable and `-b` background mode the engine uses (keeping EEVEE; never switching to Cycles, changing Blender's global preferences, or installing drivers).
+
+- **If the tiny EEVEE test frame succeeds:** report **`EEVEE render check passed`** and continue to Step 4 and the narrated demo.
+- **If the tiny EEVEE test frame fails:** show the **actual Blender error** verbatim, tell the user plainly that **rendering is blocked** (even if dependency installation succeeded), and **stop**—do not switch to Cycles, do not install drivers, and do not print `Setup complete`.
 
 **If a tool was just installed but Antigravity cannot see it yet:**
 Do **not** reinstall it. Tell the user to close and reopen Antigravity (opening the same folder containing `AGENTS.md` and `make_video.py`), then run `/town-setup` again.
 
-Stop here if setup still reports any missing required tool. Do not claim setup is complete.
+Stop here if setup still reports any missing required tool or if the EEVEE render check failed. Do not claim setup is complete.
 
 ## Step 4: Voice overview (keep defaults unless asked)
 
@@ -113,8 +112,8 @@ Only when every required dependency check and demo MP4 verification passed, send
 ```markdown
 ### Setup complete
 
+- **Render check:** EEVEE render check passed
 - **Demo video:** `bounce\clips\demo\out.mp4` (open it in File Explorer to play it and check that the narration is audible — I can verify the audio stream exists, but I can't listen to it for you)
-- Render device: GPU [<name> / <backend>]   <!-- or: Render device: CPU [<reason>] -->
 - **Voice:** default free Microsoft voice via Edge TTS (no Claude Pro or ElevenLabs key needed)
 
 ### Available `/` commands

@@ -20,9 +20,7 @@ DEFAULTS = {
     "default_hero": "",
     "blender": "",
     "render_jobs": 3,
-    "render_device": "auto",
     "render_backend": "",
-    "render_gpu": "",
 }
 
 

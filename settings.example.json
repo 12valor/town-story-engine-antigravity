@@ -9,6 +9,5 @@
   },
   "music": "assets/music/default_music.mp3",
   "blender": "",
-  "render_jobs": 3,
-  "render_device": "auto"
+  "render_jobs": 3
 }

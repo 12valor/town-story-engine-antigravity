@@ -34,7 +34,6 @@ ap.add_argument("--ambience", action="store_true", help="add per-set ambience be
 ap.add_argument("--jobs", type=int, default=3, help="segments rendered at the same time")
 ap.add_argument("--grade", default="vivid", help="colour grade preset from grade.py, or none")
 ap.add_argument("--music-db", default="21", help="music bed level under the voice, dB")
-ap.add_argument("--device", default=None, choices=["auto", "gpu", "cpu"], help="render device override")
 args = ap.parse_args()
 clip = os.path.abspath(args.clip)
 
@@ -57,12 +56,10 @@ if not args.only_post:
                "--res", args.res, "--samples", str(args.samples), "--sheet-only", "--out", out]
         if args.quality:
             cmd += ["--quality", args.quality]
-        if args.device:
-            cmd += ["--device", args.device]
         env = dict(os.environ, SEG=str(i))
         r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         ok = "done ->" in r.stdout
-        dev_info = render_device._parse_tagged_json(r.stdout, "RENDER_DEVICE")
+        dev_info = render_device.parse_tagged_json(r.stdout, "RENDER_DEVICE")
         print("segment %d %s %s" % (i, story.SEGMENTS[i][0], "ok" if ok else "FAILED"), flush=True)
         if not ok:
             print(r.stdout[-2000:], r.stderr[-2000:], flush=True)

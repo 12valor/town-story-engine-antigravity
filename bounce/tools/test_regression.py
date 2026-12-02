@@ -163,83 +163,38 @@ def test_legacy_demo_compatibility():
     print("  [PASS] test_legacy_demo_compatibility (%d beats)" % len(demo_plan["beats"]))
 
 
-def test_render_device_selection_and_logging():
+def test_eevee_render_check():
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
     import settings
     import render_device
 
-    # 1. Software vs hardware classification (vendor-agnostic: AMD, Intel, Apple, NVIDIA)
-    assert not render_device.is_software_renderer("AMD", "AMD Radeon RX 7800 XT", "AMD")
-    assert not render_device.is_software_renderer("INTEL", "Intel(R) Arc(TM) A750", "Intel")
-    assert not render_device.is_software_renderer("APPLE", "Apple M3 Max", "Apple")
-    assert not render_device.is_software_renderer("NVIDIA", "NVIDIA GeForce RTX 3050", "NVIDIA Corporation")
-    assert render_device.is_software_renderer("SOFTWARE", "llvmpipe (LLVM 17)", "Mesa")
-    assert render_device.is_software_renderer("UNKNOWN", "Microsoft Basic Render Driver", "Microsoft")
-    assert render_device.is_software_renderer("UNKNOWN", "SwiftShader", "Google")
+    # 1. Real Blender EEVEE tiny test render (passes on this machine using EEVEE, never Cycles)
+    exe = settings.blender_exe(required=False)
+    if exe:
+        res = render_device.eevee_render_check(blender_exe=exe)
+        assert res["ok"] is True, "Real EEVEE render check failed: %r" % (res,)
+        assert res["summary"] == "EEVEE render check passed"
+        assert "EEVEE" in res["engine"] and "CYCLES" not in res["engine"].upper()
 
-    # 2. Render log formatting never mistakes silent software fallback for GPU
-    sw_log = render_device.format_render_log({
-        "actual": "cpu", "requested": "gpu", "name": "llvmpipe", "backend": "OPENGL",
-        "compositor": "CPU", "engine": "BLENDER_EEVEE",
-        "reason": "silent GPU fallback: Blender used software renderer llvmpipe / OPENGL",
-    })
-    assert sw_log.startswith("Render device: CPU [") and "silent GPU fallback" in sw_log
-    gpu_log = render_device.format_render_log({
-        "actual": "gpu", "requested": "gpu", "name": "AMD Radeon RX 7800 XT", "backend": "VULKAN",
-        "compositor": "GPU", "engine": "BLENDER_EEVEE", "reason": "",
-    })
-    assert gpu_log.startswith("Render device: GPU [AMD Radeon RX 7800 XT / VULKAN]")
+    # 2. Failure captures actual Blender error and reports rendering is blocked (no CPU fallback)
+    with tempfile.TemporaryDirectory() as td:
+        stub = os.path.join(td, "fake_blender.cmd")
+        open(stub, "w", encoding="utf8").write(
+            "@echo off\r\n"
+            "echo Error: Unsupported Graphics Card or Driver (OpenGL 4.3 required) 1>&2\r\n"
+            "exit /b 1\r\n"
+        )
+        fail_res = render_device.eevee_render_check(blender_exe=stub, backend="")
+        assert fail_res["ok"] is False
+        assert "blocked" in fail_res["summary"].lower()
+        assert "Unsupported Graphics Card or Driver" in fail_res["error"]
 
-    # 3. Configure selection logic against isolated temp settings.json
-    orig_settings = settings.SETTINGS
-    orig_env = {k: os.environ.get(k) for k in ("TSE_TEST_GPU_PROBE", "TSE_TEST_GPU_RENDER", "TSE_RENDER_DEVICE")}
-    try:
-        with tempfile.TemporaryDirectory() as td:
-            settings.SETTINGS = os.path.join(td, "settings.json")
-            os.environ.pop("TSE_RENDER_DEVICE", None)
+    # 3. Missing Blender reports blocked cleanly
+    miss = render_device.eevee_render_check(blender_exe="", backend="")
+    assert miss["ok"] is False and "blocked" in miss["summary"].lower()
 
-            # 3a. Preserve existing explicit CPU override even if GPU exists
-            json.dump({"render_device": "cpu", "music": "keep_me.mp3"}, open(settings.SETTINGS, "w"))
-            r_keep = render_device.configure_render_device(write_settings=True)
-            assert r_keep["device"] == "cpu" and r_keep["preserved"] is True
-            saved = json.load(open(settings.SETTINGS))
-            assert saved["render_device"] == "cpu" and saved["music"] == "keep_me.mp3"
-
-            # 3b. No usable GPU -> CPU fallback with explanation
-            json.dump({"render_device": "auto"}, open(settings.SETTINGS, "w"))
-            os.environ["TSE_TEST_GPU_PROBE"] = "none"
-            r_none = render_device.configure_render_device(write_settings=True)
-            assert r_none["device"] == "cpu" and "software/CPU" in r_none["reason"]
-            assert json.load(open(settings.SETTINGS))["render_device"] == "cpu"
-            os.environ.pop("TSE_TEST_GPU_PROBE", None)
-
-            # 3c. Tiny GPU test render fails -> CPU fallback
-            json.dump({"render_device": "auto"}, open(settings.SETTINGS, "w"))
-            os.environ["TSE_TEST_GPU_RENDER"] = "fail"
-            r_fail = render_device.configure_render_device(write_settings=True)
-            assert r_fail["device"] == "cpu" and "failed" in r_fail["reason"].lower()
-            assert json.load(open(settings.SETTINGS))["render_device"] == "cpu"
-
-            # 3d. Tiny GPU test render silently falls back to software -> CPU fallback
-            json.dump({"render_device": "auto"}, open(settings.SETTINGS, "w"))
-            os.environ["TSE_TEST_GPU_RENDER"] = "software"
-            r_sw = render_device.configure_render_device(write_settings=True)
-            assert r_sw["device"] == "cpu" and "software" in r_sw["reason"].lower()
-            os.environ.pop("TSE_TEST_GPU_RENDER", None)
-
-            # 3e. Explicit CLI override to CPU
-            r_ov = render_device.configure_render_device(override="cpu", write_settings=True)
-            assert r_ov["device"] == "cpu" and json.load(open(settings.SETTINGS))["render_device"] == "cpu"
-    finally:
-        settings.SETTINGS = orig_settings
-        for k, v in orig_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-    print("  [PASS] test_render_device_selection_and_logging")
+    print("  [PASS] test_eevee_render_check")
 
 
 if __name__ == "__main__":
@@ -247,5 +202,5 @@ if __name__ == "__main__":
     test_validation_catches_unsupported_and_malformed()
     test_continuity_knock_setdown_pickup_and_determinism()
     test_legacy_demo_compatibility()
-    test_render_device_selection_and_logging()
+    test_eevee_render_check()
     print("ALL REGRESSION TESTS PASSED!")

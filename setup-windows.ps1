@@ -12,7 +12,6 @@ changes Windows execution policy.
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup
-powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -RenderDevice cpu
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -InstallSystemTools
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -Kokoro
 #>
@@ -20,9 +19,7 @@ powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1 -Setup -Kokoro
 param(
     [switch]$Setup,
     [switch]$InstallSystemTools,
-    [switch]$Kokoro,
-    [ValidateSet("", "auto", "gpu", "cpu")]
-    [string]$RenderDevice = ""
+    [switch]$Kokoro
 )
 
 Set-StrictMode -Version Latest
@@ -380,54 +377,11 @@ if ($Setup) {
     }
 }
 
-# 5. Blender GPU detection (read-only on check; tiny test render on explicit -Setup)
-$RenderSummary = $null
-$probePython = if ($venvPyInfo -and $venvPyInfo.Ok) { $VenvPython } elseif ($sysPyInfo -and $sysPyInfo.Ok) { $sysPyInfo.Exe } else { $null }
-if ($probePython -and $bl.Found -and $bl.Major -ge 4 -and (Test-Path -LiteralPath $RenderDevicePy -PathType Leaf)) {
-    try {
-        if ($Setup) {
-            Write-Host "  Checking Blender GPU rendering support (project engine, tiny test render if auto)..."
-            $rdArgs = @($RenderDevicePy, "--configure", "--blender", $bl.Path, "--json")
-            if ($RenderDevice) { $rdArgs += @("--device", $RenderDevice) }
-            $rdOut = & $probePython @rdArgs 2>$null
-            if ($LASTEXITCODE -eq 0 -and $rdOut) {
-                $rdObj = (($rdOut | Select-Object -Last 1) | ConvertFrom-Json)
-                $RenderSummary = [string]$rdObj.summary
-                if ($rdObj.device -eq "gpu") {
-                    Write-Ok $RenderSummary
-                } else {
-                    Write-Info "$RenderSummary (GPU is optional)"
-                }
-            } else {
-                $RenderSummary = "Render device: CPU [GPU detection failed; falling back to CPU]"
-                Write-Info $RenderSummary
-            }
-        } else {
-            $rdOut = & $probePython $RenderDevicePy --check --blender $bl.Path --json 2>$null
-            if ($LASTEXITCODE -eq 0 -and $rdOut) {
-                $rdObj = (($rdOut | Select-Object -Last 1) | ConvertFrom-Json)
-                $RenderSummary = [string]$rdObj.summary
-                if ($rdObj.configured -eq "cpu") {
-                    $detNote = if ($rdObj.supported) { " (Blender detects GPU: $($rdObj.gpu_name) / $($rdObj.backend))" } else { "" }
-                    Write-Ok "$RenderSummary$detNote"
-                } elseif ($rdObj.supported) {
-                    Write-Ok "$RenderSummary (detected by Blender; verified during -Setup)"
-                } else {
-                    Write-Info "$RenderSummary (GPU is optional)"
-                }
-            }
-        }
-    } catch {
-        $RenderSummary = "Render device: CPU [GPU check encountered an error; GPU is optional]"
-        Write-Info $RenderSummary
-    }
-}
-
-# 6. Run read-only setup_check.py using .venv Python when available
+# 5. Run read-only setup_check.py using .venv Python when available
 if ($venvPyInfo -and $venvPyInfo.Ok) {
     Write-Host ""
     Write-Host "Running read-only verification via .venv\Scripts\python.exe setup_check.py..."
-    & $VenvPython "$SetupCheckPy" --skip-gpu
+    & $VenvPython "$SetupCheckPy" --skip-eevee
     $checkExit = $LASTEXITCODE
     if ($checkExit -ne 0) {
         if ($Missing.Count -eq 0) { $Missing.Add("setup_check.py reported missing items") }
@@ -436,9 +390,37 @@ if ($venvPyInfo -and $venvPyInfo.Ok) {
     Write-Info "Skipping .venv package check until .venv is created with -Setup."
 }
 
+# 6. EEVEE render check (runs one tiny EEVEE test frame only on explicit -Setup)
+$EeveePassed = $false
+$EeveeBlocked = $false
+$probePython = if ($venvPyInfo -and $venvPyInfo.Ok) { $VenvPython } elseif ($sysPyInfo -and $sysPyInfo.Ok) { $sysPyInfo.Exe } else { $null }
+if ($Setup -and $probePython -and $bl.Found -and $bl.Major -ge 4 -and (Test-Path -LiteralPath $RenderDevicePy -PathType Leaf)) {
+    Write-Host ""
+    Write-Host "Running tiny EEVEE test render via Blender (-b)..."
+    $rdOut = & $probePython $RenderDevicePy --eevee-check --blender $bl.Path --json 2>$null
+    $rdExit = $LASTEXITCODE
+    $rdObj = $null
+    if ($rdOut) {
+        try { $rdObj = (($rdOut | Select-Object -Last 1) | ConvertFrom-Json) } catch {}
+    }
+    if ($rdExit -eq 0 -and $rdObj -and $rdObj.ok) {
+        $EeveePassed = $true
+        $detail = if ($rdObj.renderer) { " ($($rdObj.renderer) / $($rdObj.backend))" } else { "" }
+        Write-Ok "EEVEE render check passed$detail"
+    } else {
+        $EeveeBlocked = $true
+        $blErr = if ($rdObj -and $rdObj.error) { [string]$rdObj.error } else { "Blender failed to render the tiny EEVEE test frame (exit $rdExit)." }
+        Write-Missing "EEVEE render check failed - rendering is blocked" "Actual Blender error: $blErr"
+    }
+} elseif (-not $Setup -and $bl.Found -and $bl.Major -ge 4) {
+    Write-Info "EEVEE render check runs during -Setup (not executed during read-only check)"
+}
+
 Write-Host ""
 if ($Missing.Count -gt 0 -or $RestartNeeded) {
-    if ($RenderSummary) { Write-Host $RenderSummary }
+    if ($EeveeBlocked) {
+        Write-Host "BLOCKED: Rendering is blocked because the tiny EEVEE test render failed (see the Blender error above), even if dependencies are installed."
+    }
     Write-Host "NOT READY YET: $($Missing.Count) issue(s) to resolve."
     if ($RestartNeeded) {
         Write-Host "Restart note: Close and reopen Antigravity (or PowerShell) so newly installed tools are visible, then rerun setup."
@@ -448,7 +430,7 @@ if ($Missing.Count -gt 0 -or $RestartNeeded) {
     exit 1
 }
 
-if ($RenderSummary) { Write-Host $RenderSummary }
+if ($EeveePassed) { Write-Host "EEVEE render check passed" }
 Write-Host "ALL READY! Render the test video with:"
 Write-Host "  .\.venv\Scripts\python.exe make_video.py demo"
 exit 0

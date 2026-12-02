@@ -199,10 +199,7 @@ def cmd_check(a):
 
 def _render(a, extra):
     d = clip_dir(a.name)
-    cmd = [sys.executable, os.path.join(B, "tools", "story_render.py"), d] + extra
-    if getattr(a, "device", None):
-        cmd += ["--device", a.device]
-    subprocess.run(cmd, check=True)
+    subprocess.run([sys.executable, os.path.join(B, "tools", "story_render.py"), d] + extra, check=True)
 
 
 def cmd_demo(a):
@@ -252,7 +249,6 @@ def main():
     ap.add_argument("--jobs", default=None)
     ap.add_argument("--redo", action="store_true", help="voice: make a new voice even if one exists")
     ap.add_argument("--final", action="store_true", help="demo: full quality 1080x1920")
-    ap.add_argument("--device", choices=["auto", "gpu", "cpu"], default=None, help="override render device")
     a = ap.parse_args()
     if a.cmd == "cast":
         return cmd_cast()
