@@ -1,0 +1,13 @@
+{
+  "use": "town sidewalk and street outside a cozy neighborhood cafe: patio tables, striped awning, curb and bike street",
+  "look": "day",
+  "surface": "concrete",
+  "ambience": ["amb_street", 30],
+  "stage": [-14, -3, 14, 3.5],
+  "regions": [
+    [[-120, 4.3, 120, 17.0], "concrete"],
+    [[-900, 24.5, 900, 900], "grass"]
+  ],
+  "lanes": [[-60, -2.2, 60, -2.2], [-60, 2.2, 60, 2.2]],
+  "spots": [[-11, -3.2, 20], [11, -3.2, -20], [15, 1.5, -15]]
+}

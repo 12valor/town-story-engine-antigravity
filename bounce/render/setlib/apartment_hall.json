@@ -1,0 +1,10 @@
+{
+  "use": "5th floor apartment hallway with numbered doors (501, 502, 503), visible under-door gap, red carpet runner, and 5TH FLOOR sign",
+  "look": "hall",
+  "surface": "carpet",
+  "ambience": ["amb_house", 34],
+  "stage": [-14, -4.5, 14, 4.5],
+  "regions": [],
+  "lanes": [[-18, 2.8, 18, 2.8]],
+  "spots": [[-13, -3.5, 15], [13, -3.5, -15]]
+}

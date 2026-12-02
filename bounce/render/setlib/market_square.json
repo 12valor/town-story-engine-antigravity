@@ -1,0 +1,13 @@
+{
+  "use": "town market square with food stalls, flower stand, River Street corridor, old town bell with hanging rope, patio coffee table, and a green hill to the east",
+  "look": "day",
+  "surface": "concrete",
+  "ambience": ["amb_street", 30],
+  "stage": [-20, -5, 22, 8],
+  "regions": [
+    [[-900, 19.5, 900, 900], "grass"],
+    [[29.0, -900, 900, 900], "grass"]
+  ],
+  "lanes": [[-24, 8.0, 24, 8.0], [-24, 11.5, 24, 11.5]],
+  "spots": [[-16, -5.2, 15], [20, -4.5, -15], [-20, 3.5, 25]]
+}

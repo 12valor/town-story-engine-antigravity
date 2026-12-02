@@ -1,0 +1,10 @@
+{
+  "use": "deadpan training gym with rubber floor, blue push-up mat, dumbbell rack, squat rack, punching bag, wall mirrors, and a wooden practice door with KNOCK target",
+  "look": "hall",
+  "surface": "carpet",
+  "ambience": ["amb_house", 34],
+  "stage": [-10, -5, 10, 6],
+  "regions": [],
+  "lanes": [],
+  "spots": [[-11, -6.0, 20], [11, -4.0, -20]]
+}
