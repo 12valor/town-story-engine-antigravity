@@ -2,6 +2,7 @@
 keys.env
 settings.json
 .venv/
+assets/music/default_music.mp3
 # made while rendering
 __pycache__/
 bounce/clips/*/

@@ -14,9 +14,9 @@ SETTINGS = os.path.join(ROOT, "settings.json")
 KEYS = os.path.join(ROOT, "keys.env")
 
 DEFAULTS = {
-    "voice": {"provider": "edge", "speed": 1.1, "pitch": 0,
+    "voice": {"provider": "edge", "speed": 1.1, "pitch": 6,
               "edge_voice": "en-US-AndrewNeural", "kokoro_voice": "am_puck", "elevenlabs_voice": "TX3LPaxmHKxFdv7VOQHJ"},
-    "music": "",
+    "music": "assets/music/default_music.mp3",
     "default_hero": "",
     "blender": "",
     "render_jobs": 3,

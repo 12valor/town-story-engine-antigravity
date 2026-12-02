@@ -52,7 +52,7 @@ If the user has their own recording, place it at `bounce/clips/<name>/audio/vo_r
 .\.venv\Scripts\python.exe make_video.py voice <name> --target <seconds>
 ```
 
-Uses the voice configured in `settings.json` (free Microsoft Edge TTS by default; Kokoro offline if configured; ElevenLabs if configured with a key in `keys.env`). Pass `--redo` only when regenerating voice after a script change.
+Uses the voice configured in `settings.json` (free Microsoft Edge TTS by default; Kokoro offline if configured; ElevenLabs if configured with a key in `keys.env`) with the default higher voice pitch (`"pitch": 6` semitones, applied automatically by `bounce/tools/vo_prep.py`) unless the user asks for a different pitch. Pass `--redo` only when regenerating voice after a script change.
 
 ## 5. Validate staging (must reach 0 problems)
 
@@ -89,4 +89,4 @@ Do not change the engine's render defaults. If the user's PC slows down heavily,
 - Confirm `bounce/clips/<name>/out.mp4` exists, has nonzero duration, and has decodable video + audio (`ffprobe`).
 - Share the exact path: `bounce\clips\<name>\out.mp4` (1080×1920, ready for Shorts / TikTok / Reels).
 - Remind the user to listen to the video to confirm narration and music sound good (you cannot hear audio).
-- Mention optional music replacement: place an instrumental track at `bounce/clips/<name>/audio/music.mp3` and run `.\.venv\Scripts\python.exe make_video.py post <name>`.
+- **Default background music:** `settings.json` defaults to `"music": "assets/music/default_music.mp3"` (reference track: `https://www.youtube.com/watch?v=hmrcPwb7rxE&list=RDhmrcPwb7rxE&start_radio=1`), applied automatically by `audio_tools/mix.py` whenever that local file exists (not committed to Git; falls back to the built-in synth bed if absent). To use a different track for one clip, place an instrumental file at `bounce/clips/<name>/audio/music.mp3` and run `.\.venv\Scripts\python.exe make_video.py post <name>`.

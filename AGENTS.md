@@ -39,5 +39,8 @@ If `.venv\Scripts\python.exe` does not exist on Windows (or a required tool is m
 - Always ask the user for approval before installing missing system tools (Python, FFmpeg, Blender) with WinGet.
 - Never overwrite existing `settings.json`, `keys.env`, `bounce/clips/demo/out.mp4`, or any existing clip folder in `bounce/clips/<name>/` without explicit user permission.
 - Reuse the existing pipeline (`make_video.py`, `bounce/STORY_PIPELINE.md`, `audio_tools/make_voice.py`, `bounce/tools/`). Do not alter render defaults.
+- **Default audio style for every video:**
+  - **Higher voice pitch:** keep `"pitch": 6` (semitones) in `settings.json` / `settings.py` (applied automatically by `bounce/tools/vo_prep.py`) unless the user asks for a different pitch.
+  - **Default background music:** use `assets/music/default_music.mp3` (reference track: `https://www.youtube.com/watch?v=hmrcPwb7rxE&list=RDhmrcPwb7rxE&start_radio=1`) via `"music": "assets/music/default_music.mp3"` in `settings.json` (applied automatically by `audio_tools/mix.py`) unless overridden by a clip's `audio/music.mp3` or user request. The third-party MP3 is not committed to Git; if `assets/music/default_music.mp3` is missing locally, `mix.py` falls back to the built-in synth bed—tell the user they can place the track at `assets/music/default_music.mp3` locally.
 - Preserve user-supplied scripts word for word unless the user explicitly asks for edits.
 - Keep `CLAUDE.md` and `.claude/skills/` intact for Claude Code users.

@@ -55,8 +55,15 @@ subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tight, "-filter:a", "atempo
                 "-ac", "1", align48 if pitch else out48], check=True)
 if pitch:
     af = "rubberband=pitch=%.4f:tempo=%.4f" % (2.0 ** (pitch / 12.0), speed)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tight, "-filter:a", af, "-ar", "48000",
-                    "-ac", "1", out48], check=True)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tight, "-filter:a", af, "-ar", "48000",
+                        "-ac", "1", out48])
+    if r.returncode != 0:
+        # Fallback if the local FFmpeg build does not include librubberband
+        factor = 2.0 ** (pitch / 12.0)
+        atempo = max(0.5, min(2.0, speed / factor))
+        af_fb = "asetrate=%d,aresample=48000,atempo=%.4f" % (round(SR * factor), atempo)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tight, "-filter:a", af_fb, "-ar", "48000",
+                        "-ac", "1", out48], check=True)
 a = read(align48 if pitch else out48, SR)
 dur = len(read(out48, SR)) / SR
 toks = open(script, encoding="utf8").read().split()
