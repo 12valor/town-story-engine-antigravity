@@ -13,6 +13,54 @@ workflow instead, that workflow requires a **Claude Pro plan** (or higher) or a 
 
 ---
 
+## Start here
+
+This is the updated edition of Town Story Engine with a Windows setup for Antigravity. If you followed my original
+tutorial, you can upgrade from the folder you already have. If you’re new, start with the ZIP from **this** repository.
+
+### Already installed the engine from my original tutorial?
+
+1. Open your **old Town Story Engine folder** in Antigravity.
+2. Paste this into the agent chat:
+
+   ```text
+   Update this to https://github.com/12valor/town-story-engine-antigravity and follow the upgrade instructions in its README.
+   ```
+
+3. When Antigravity gives you the new folder path, open it and play the test preview with sound. Keep your old folder as
+   a backup.
+
+You don’t need to download the ZIP manually or run fresh setup first. The upgrade downloads the new engine files and
+reuses your working Python, Blender, FFmpeg, and compatible Python packages, including PyTorch if needed. If anything is
+missing or incompatible, Antigravity should ask before installing it.
+
+### New to Town Story Engine?
+
+1. On this GitHub page, click **Code → Download ZIP**. You don’t need the original repository or Git.
+2. On Windows, right-click the downloaded ZIP and select **Extract All**.
+3. Open the extracted folder that contains `README.md`, `AGENTS.md`, and `make_video.py` in Antigravity.
+4. In the agent chat, run `/town-setup`. Review any prompts to install missing tools.
+5. Play `bounce/clips/demo/out.mp4` with sound. When setup succeeds, Antigravity will show the available slash commands
+   and an example for each.
+
+### Upgrade instructions for Antigravity
+
+Treat the currently open folder as the old installation. Confirm that it contains `make_video.py`, then download the
+source ZIP from the updated repo URL and extract it into a new sibling folder. Leave the old installation unchanged.
+
+Reuse working tools and compatible packages. Do not move, copy, or modify the old `.venv`. If a dependency is missing or
+incompatible, explain what needs to change and ask before installing anything. Copy compatible stories, custom assets,
+and settings without overwriting originals or exposing credentials.
+
+Test the updated engine with a fresh narrated preview. Report the new folder and preview paths, and list the slash
+commands you can verify once the new workspace is open. If the test fails, report the blocker and leave the old
+installation usable.
+
+Based on [Town Story Engine](https://github.com/CocajolaOffical/town-story-engine) by its contributors. This edition
+adds Windows setup and upgrade instructions for Antigravity.
+
+---
+
 ## Quick start: Antigravity on Windows
 
 No Git or GitHub CLI is required if you download the ZIP.
