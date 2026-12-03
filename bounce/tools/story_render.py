@@ -60,7 +60,10 @@ if not args.only_post:
         r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         ok = "done ->" in r.stdout
         dev_info = render_device.parse_tagged_json(r.stdout, "RENDER_DEVICE")
+        face_warns = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().startswith("FACE_UNSUPPORTED ")]
         print("segment %d %s %s" % (i, story.SEGMENTS[i][0], "ok" if ok else "FAILED"), flush=True)
+        for fw in face_warns:
+            print("  " + fw, flush=True)
         if not ok:
             print(r.stdout[-2000:], r.stderr[-2000:], flush=True)
         return ok, dev_info

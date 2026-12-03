@@ -82,6 +82,10 @@ PROPS = {
     "one_star_phone": dict(size=(0.85, 0.20, 1.45), hand=True),
     "note_card":      dict(size=(1.35, 0.12, 1.05), hand=True),
     "dumbbell":       dict(size=(1.45, 0.65, 0.65), hand=True),
+    # smile_replaced (2026-12-03)
+    "photo_backdrop": dict(size=(6.8, 1.2, 7.6)),
+    "missing_poster": dict(size=(3.2, 0.9, 6.2)),
+    "chair":          dict(size=(1.9, 1.8, 3.5)),
 }
 HAND = {k for k, v in PROPS.items() if v.get("hand")}
 

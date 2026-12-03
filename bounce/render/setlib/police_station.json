@@ -1,0 +1,13 @@
+{
+  "use": "town police station exterior plaza: POLICE STATION sign, glass doors, blue lamps, parked police cruiser, sidewalk and street",
+  "look": "day",
+  "surface": "concrete",
+  "ambience": ["amb_street", 30],
+  "stage": [-14, -4, 14, 4.0],
+  "regions": [
+    [[-120, 4.7, 120, 17.3], "concrete"],
+    [[-900, 25.0, 900, 900], "grass"]
+  ],
+  "lanes": [[-60, -1.8, 60, -1.8], [-60, 2.4, 60, 2.4]],
+  "spots": [[-11, -3.5, 20], [11, -3.5, -20], [15, 1.5, -15]]
+}

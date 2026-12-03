@@ -224,8 +224,10 @@ class Actor:
                 self._nospring.setdefault(cc, []).append((t0, t1))
 
     def face(self, t, name):
-        self.face_keys.append((t, name))
-        self.face_keys.sort()
+        if name in ("", "neutral"):
+            name = None
+        self.face_keys = [k for k in self.face_keys if abs(k[0] - t) > 1e-6] + [(t, name)]
+        self.face_keys.sort(key=lambda k: k[0])
 
     def show(self, t, on=True):
         self.visible = [v for v in self.visible if abs(v[0] - t) > 1e-9] + [(t, on)]
@@ -370,7 +372,7 @@ class Actor:
     def face_at(self, t):
         cur = None
         for tt, n in self.face_keys:
-            if tt <= t:
+            if tt <= t + 1e-9:
                 cur = n
         return cur
 

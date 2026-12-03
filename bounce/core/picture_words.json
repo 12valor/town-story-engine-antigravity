@@ -1001,6 +1001,22 @@
     "verb:run",
     "prop:finish_ribbon"
    ]
+  },
+  {
+   "words": [
+    "police"
+   ],
+   "need": [
+    "set:police_station"
+   ]
+  },
+  {
+   "words": [
+    "poster"
+   ],
+   "need": [
+    "prop:missing_poster"
+   ]
   }
  ]
 }

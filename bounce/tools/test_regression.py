@@ -197,10 +197,115 @@ def test_eevee_render_check():
     print("  [PASS] test_eevee_render_check")
 
 
+def test_facial_expressions_timing_continuity_and_legacy():
+    # 1. Invalid expression names are rejected by validate_plan
+    bad_plan = {
+        "cast": {"me": "red"},
+        "beats": [{
+            "text": "I stood in the hall.",
+            "set": "apartment_hall",
+            "place": {"me": [0, -3, 0]},
+            "do": [{"who": "me", "do": "expression", "expression": "not_a_real_face", "at": "w0"}],
+        }],
+    }
+    errs = plan_story.validate_plan(bad_plan)
+    assert any("unknown expression" in m for _, m in errs), errs
+
+    # 2. Timed cues + cross-cut continuity + return to neutral + post-knock surprise + untouched bystander
+    with tempfile.TemporaryDirectory() as td:
+        p = {
+            "seed": 11,
+            "cast": {"me": "red", "friend": "mia"},
+            "beats": [
+                {
+                    # Sudden knock: friend knocks, me looks surprised ONLY AFTER knock #1
+                    "text": "Someone knocks on the door while I wait.",
+                    "set": "apartment_hall",
+                    "place": {"me": [1.5, -3.5, 0], "friend": [-1.5, -5.0, -90]},
+                    "do": [{"who": "friend", "do": "knock", "count": 2, "at": "w1"}],
+                },
+                {
+                    # Same hallway: me's worried expression holds across cut into beat 2, friend stays neutral until w3
+                    "text": "I felt worried as danger came closer. Friend noticed the danger.",
+                    "set": "apartment_hall",
+                    "place": {"me": [1.5, -3.5, 0], "friend": [-1.5, -3.5, 0]},
+                    "do": [
+                        {"who": "me", "do": "expression", "expression": "worried", "at": "w1"},
+                        {"who": "friend", "do": "expression", "expression": "worried", "at": "w7"},
+                    ],
+                },
+                {
+                    # Same hallway: both start worried (carried across cut!), then relieved, then return to neutral
+                    "text": "Then the danger passed and we felt safe again.",
+                    "set": "apartment_hall",
+                    "place": {"me": [1.5, -3.5, 0], "friend": [-1.5, -3.5, 0]},
+                    "do": [
+                        {"who": "me", "do": "expression", "expression": "relieved", "at": "w4", "until": "w7"},
+                        {"who": "friend", "do": "expression", "expression": "relieved", "at": "w5", "until": "end"},
+                    ],
+                },
+                {
+                    # New beat after until:"end" -> both back to neutral!
+                    "text": "We walked down the hall.",
+                    "set": "apartment_hall",
+                    "place": {"me": [1.5, -3.5, 0], "friend": [-1.5, -3.5, 0]},
+                    "do": [{"who": "me", "do": "walk", "to": [3.5, -3.5], "at": "w0"}],
+                },
+            ],
+        }
+        json.dump(p, open(os.path.join(td, "plan.json"), "w"))
+        assert not plan_story.validate_plan(p)
+        pl = plan_story.Plan(td)
+
+        # Beat 0: me starts neutral BEFORE knock, becomes surprised AFTER knock #1
+        b0 = plan_story.build_beat(pl, 0).bake(24)
+        assert b0["frames"][0]["actors"]["me"]["face"] is None, "me should start neutral before knock"
+        assert any(fr["actors"]["me"]["face"] == "surprised" for fr in b0["frames"][10:]), "me should look surprised after knock"
+        assert all(fr["actors"]["friend"]["face"] is None for fr in b0["frames"]), "knocker should stay neutral"
+
+        # Beat 1: friend stays neutral until w7, then worried
+        b1 = plan_story.build_beat(pl, 1).bake(24)
+        assert b1["frames"][0]["actors"]["friend"]["face"] is None
+        assert b1["frames"][-1]["actors"]["friend"]["face"] == "worried"
+        assert b1["frames"][-1]["actors"]["me"]["face"] == "worried"
+
+        # Beat 2: carried worried across cut at frame 0, transitions to relieved, me returns to neutral at w7
+        b2 = plan_story.build_beat(pl, 2).bake(24)
+        assert b2["frames"][0]["actors"]["me"]["face"] == "worried"
+        assert b2["frames"][0]["actors"]["friend"]["face"] == "worried"
+        assert any(fr["actors"]["me"]["face"] == "relieved" for fr in b2["frames"])
+        assert b2["frames"][-1]["actors"]["me"]["face"] is None, "me should return to neutral after until"
+        assert b2["frames"][-1]["actors"]["friend"]["face"] == "relieved"
+
+        # Beat 3: ordinary walk after until:"end" -> both stay neutral throughout
+        b3 = plan_story.build_beat(pl, 3).bake(24)
+        assert all(fr["actors"]["me"]["face"] is None for fr in b3["frames"])
+        assert all(fr["actors"]["friend"]["face"] is None for fr in b3["frames"])
+
+    # 3. Old plan with NO expression cues and ordinary movement renders unchanged (all face=None)
+    with tempfile.TemporaryDirectory() as td:
+        old = {
+            "cast": {"leo": "red", "mia": "mia"},
+            "beats": [{
+                "text": "Leo walked across the sidewalk to meet Mia.",
+                "set": "school_front",
+                "place": {"leo": [-4, 0, -90], "mia": [3, 0, 90]},
+                "do": [{"who": "leo", "do": "walk", "to": [0, 0], "at": "w0"}],
+            }],
+        }
+        json.dump(old, open(os.path.join(td, "plan.json"), "w"))
+        assert not plan_story.validate_plan(old)
+        bk = plan_story.build_beat(plan_story.Plan(td), 0).bake(24)
+        assert all(fr["actors"]["leo"]["face"] is None and fr["actors"]["mia"]["face"] is None for fr in bk["frames"])
+
+    print("  [PASS] test_facial_expressions_timing_continuity_and_legacy")
+
+
 if __name__ == "__main__":
     print("Running Town Story Engine regression tests...")
     test_validation_catches_unsupported_and_malformed()
     test_continuity_knock_setdown_pickup_and_determinism()
     test_legacy_demo_compatibility()
     test_eevee_render_check()
+    test_facial_expressions_timing_continuity_and_legacy()
     print("ALL REGRESSION TESTS PASSED!")

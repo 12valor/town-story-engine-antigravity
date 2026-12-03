@@ -397,24 +397,85 @@ def _ground_z(x, y):
     GROUND[key] = best
     return best
 
-# face swaps: one image node per head material, swapped by a frame handler
+# face swaps: one unique image node per head material, swapped by a frame handler.
+# For avatars with no_face=True that use a compact front-of-head 3D face mask (e.g. SillySmile),
+# hide ONLY that face mask during active expressions and show the expression decal on Head,
+# restoring the mask on neutral/None. Truly faceless avatars (no_face=True, no mask) keep their
+# base head and log any expression cue that could not be rendered.
+FACE_ALIASES = {
+    "surprise": "surprised",
+    "worry": "worried",
+    "relief": "relieved",
+    "scared": "worried",
+    "fear": "terror",
+    "confused": "sus",
+}
+
+
+def _face_mask_objs(name, rig):
+    head = rig["parts"].get("Head")
+    if head is None:
+        return []
+    mask_names = set()
+    for a in rig.get("data", {}).get("accessories", []):
+        if a.get("part") != "Head":
+            continue
+        vs = a.get("verts") or []
+        if not vs:
+            continue
+        xs = [v[0] for v in vs]
+        ys = [v[1] for v in vs]
+        zs = [v[2] for v in vs]
+        if (max(xs) - min(xs) <= 1.1 and max(ys) - min(ys) <= 1.0 and
+                max(zs) <= -0.2 and min(ys) >= -0.6 and max(ys) <= 0.6):
+            mask_names.add("%s_%s" % (name, a.get("name", "")))
+    return [o for o in rig["collection"].objects if o.parent == head and o.name in mask_names]
+
+
 face_nodes = {}
+face_unsupported = {}
+face_warned = set()
 for name, rig in rigs.items():
-    if rig.get("data", {}).get("no_face"):
+    no_face = bool(rig.get("data", {}).get("no_face"))
+    masks = _face_mask_objs(name, rig) if no_face else []
+    if no_face and not masks:
+        face_unsupported[name] = "avatar has no swappable face (no_face=True)"
         continue
-    head = rig["parts"]["Head"]
+    head = rig["parts"].get("Head")
+    if head is None:
+        face_unsupported[name] = "avatar has no Head mesh"
+        continue
+    found_node = None
     for slot in head.material_slots:
-        for n in slot.material.node_tree.nodes:
-            if n.type == "TEX_IMAGE":
-                face_nodes[name] = (n, n.image)
+        if slot.material and slot.material.use_nodes:
+            for n in slot.material.node_tree.nodes:
+                if n.type == "TEX_IMAGE":
+                    found_node = n
+                    break
+        if found_node is not None:
+            break
+    if found_node is None:
+        face_unsupported[name] = "avatar Head material has no image texture node"
+    else:
+        face_nodes[name] = (found_node, found_node.image, masks)
 face_imgs = {}
 
 
 def face_image(fname):
-    if fname not in face_imgs:
-        p = os.path.join(FACES, fname + ".png")
-        face_imgs[fname] = bpy.data.images.load(p, check_existing=True) if os.path.exists(p) else None
-    return face_imgs[fname]
+    key = FACE_ALIASES.get(fname, fname)
+    if key not in face_imgs:
+        p = os.path.join(FACES, key + ".png")
+        face_imgs[key] = bpy.data.images.load(p, check_existing=True) if os.path.exists(p) else None
+    return face_imgs[key]
+
+
+def _warn_face(name, fn, reason):
+    tag = (name, fn)
+    if tag not in face_warned:
+        face_warned.add(tag)
+        print("FACE_UNSUPPORTED", json.dumps({
+            "actor": name, "avatar": data["actors"].get(name, name), "face": fn, "reason": reason,
+        }))
 
 
 # ------------------------------------------------------------------ compositor: bloom + grade
@@ -598,9 +659,27 @@ def _apply_frame(scn, *_):
             BELLY[name].hide_render = (not vis) or g < 0.03
             BELLY[name].scale = (1.0 + 0.22 * g, 1.0 + 1.25 * g, 0.92 - 0.05 * g)   # x wide, y = belly out
         fn = st.get("face")
+        if fn in ("", "neutral"):
+            fn = None
         if name in face_nodes:
-            node, orig = face_nodes[name]
-            node.image = (face_image(fn) if fn else None) or orig   # None = the avatar's own face
+            node, orig, masks = face_nodes[name]
+            if not fn:
+                node.image = orig
+                for m in masks:
+                    m.hide_render = not vis
+            else:
+                img = face_image(fn)
+                if img is not None:
+                    node.image = img
+                    for m in masks:
+                        m.hide_render = True
+                else:
+                    node.image = orig
+                    for m in masks:
+                        m.hide_render = not vis
+                    _warn_face(name, fn, "no face texture found for expression %r" % fn)
+        elif fn:
+            _warn_face(name, fn, face_unsupported.get(name, "avatar cannot render face expressions"))
     bsets.update_effects(scn.frame_current, data, fr)
     bsets.update_cutaways(fr["cam"]["pos"], fr["cam"].get("target"))
     bsets.apply_shot_hides(fr.get("cut", 0), (scn.frame_current - 1) / data["fps"])   # per shot, never mid-shot

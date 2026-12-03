@@ -63,11 +63,44 @@ AUTO = [("medium", "chest", 20), ("wide", "chest", -35), ("close", "chest", 10),
 SUPPORTED_VERBS = {
     "sfx", "walk", "run", "scurry", "carry", "fall", "drop", "fall_back", "slide", "backwards",
     "get_up", "help_up", "jump", "hop", "pose", "look", "nod", "shock", "wave", "point", "face",
-    "turn", "alive", "turkey", "unturkey", "sink", "pop", "hold", "selfie", "photo", "loop",
-    "pushup", "sit", "stand", "lie", "sleep", "eat", "rock_race", "ride", "give", "bug", "cure",
-    "hug", "high_five", "draw", "scoop", "fly", "land", "hide", "vanish", "show",
+    "expression", "flash", "turn", "alive", "turkey", "unturkey", "sink", "pop", "hold", "selfie",
+    "photo", "loop", "pushup", "sit", "stand", "lie", "sleep", "eat", "rock_race", "ride", "give",
+    "bug", "cure", "hug", "high_five", "draw", "scoop", "fly", "land", "hide", "vanish", "show",
     "knock", "set_down", "put_down", "pick_up", "grab", "react",
 }
+
+FACE_ALIASES = {
+    "surprise": "surprised",
+    "worry": "worried",
+    "relief": "relieved",
+    "scared": "worried",
+    "fear": "terror",
+    "confused": "sus",
+}
+
+_FACES_DIR = os.path.join(os.path.dirname(B), "assets", "generated", "faces")
+_KNOWN_FACES_CACHE = None
+
+
+def _known_faces():
+    global _KNOWN_FACES_CACHE
+    if _KNOWN_FACES_CACHE is None:
+        names = {"neutral"} | set(FACE_ALIASES.keys()) | set(FACE_ALIASES.values())
+        if os.path.isdir(_FACES_DIR):
+            for fn in os.listdir(_FACES_DIR):
+                if fn.endswith(".png"):
+                    names.add(fn[:-4])
+        _KNOWN_FACES_CACHE = names
+    return _KNOWN_FACES_CACHE
+
+
+def _canon_face(name):
+    if name is None:
+        return None
+    s = str(name).strip().lower()
+    if not s or s == "neutral":
+        return "neutral"
+    return FACE_ALIASES.get(s, s)
 
 _AT_RE = re.compile(r"^w(\d+)\s*([+-]\s*[\d.]+)?$")
 
@@ -117,6 +150,8 @@ def validate_plan(plan_dict):
 
             for tf in ("at", "until"):
                 if tf in d and d[tf] is not None:
+                    if tf == "until" and str(d[tf]).strip().lower() == "end":
+                        continue
                     err = _valid_at_token(d[tf], len(words))
                     if err:
                         errors.append((i, "%s.%s: %s" % (verb, tf, err)))
@@ -186,9 +221,19 @@ def validate_plan(plan_dict):
                 cnt = d.get("count", 3)
                 if not isinstance(cnt, int) or cnt < 1 or cnt > 10:
                     errors.append((i, "knock (%s): 'count' must be an integer 1..10 (got %r)" % (who, cnt)))
-            elif verb == "face":
-                if not d.get("face"):
-                    errors.append((i, "face (%s): missing 'face' expression name" % who))
+            elif verb in ("face", "expression"):
+                expr = d.get("face") if "face" in d else d.get("expression")
+                if not expr:
+                    errors.append((i, "%s (%s): missing 'face'/'expression' name" % (verb, who)))
+                elif str(expr).strip().lower() not in _known_faces():
+                    errors.append((i, "%s (%s): unknown expression %r" % (verb, who, expr)))
+                if "until" in d and str(d["until"]).strip().lower() != "end":
+                    uerr = _valid_at_token(d["until"], len(words))
+                    if uerr:
+                        errors.append((i, "%s (%s) until: %s" % (verb, who, uerr)))
+            elif "face" in d and d["face"] is not None:
+                if str(d["face"]).strip().lower() not in _known_faces():
+                    errors.append((i, "%s (%s): unknown face %r" % (verb, who, d["face"])))
 
         # Essential narration-action checks so key described physical beats never silently degrade into idle
         low = b.get("text", "").lower()
@@ -235,12 +280,18 @@ class Plan:
         loc_run = 0
         held_state = {}      # actor -> item still held at end of previous beat
         placed_by_set = {}   # set_name -> list of {prop, name, pos, yaw, scale}
+        face_state = {}      # actor -> (face_name, carry_across_sets)
+        run_state = {}       # actor -> {gait, style, phi, yaw, speed} when exiting beat in motion
+        beats = self.p["beats"]
 
-        for i, b in enumerate(self.p["beats"]):
+        for i, b in enumerate(beats):
             cur_set = b.get("set", "baseplate")
-            if cur_set != prev_set:
+            same_loc = (cur_set == prev_set)
+            if not same_loc:
                 loc_run += 1
                 prev_look = None
+                face_state = {k: v for k, v in face_state.items() if v[1]}
+                run_state = {}
             eff_look = b.get("look") if b.get("look") is not None else prev_look
             b["_eff_look"] = eff_look
             # Preserve legacy per-beat crowd seeds when no top-level plan seed is declared
@@ -252,10 +303,29 @@ class Plan:
                 d["who"] for d in b.get("do", [])
                 if d.get("do") == "hold" and d.get("who") and str(d.get("at", 0.0)) in ("0", "0.0", "w0")
             }
+            explicit_face_t0 = {
+                d["who"] for d in b.get("do", [])
+                if d.get("do") in ("face", "expression") and d.get("who") and str(d.get("at", 0.0)) in ("0", "0.0", "w0")
+            }
             b["_in_held"] = {
                 a: item for a, item in held_state.items()
                 if a in who and a not in explicit_hold_t0
             }
+            b["_in_face"] = {
+                a: fn for a, (fn, _pin) in face_state.items()
+                if a in who and a not in explicit_face_t0
+            }
+            b["_in_run"] = {a: dict(st) for a, st in run_state.items() if a in who}
+            # Determine which actors continue running across the cut into beat i + 1 (same set)
+            next_b = beats[i + 1] if i + 1 < len(beats) else None
+            next_continues = set()
+            if next_b and next_b.get("set", "baseplate") == cur_set:
+                for nd in next_b.get("do", []):
+                    if nd.get("do") in ("walk", "run", "scurry", "carry") and nd.get("who") in who:
+                        nat = nd.get("at", 0.0)
+                        if nat in (0, 0.0, "0", "0.0", "w0"):
+                            next_continues.add(nd["who"])
+            b["_cont_cut"] = sorted(next_continues)
             existing_prop_names = {
                 (pr.get("name") or pr.get("prop") or "").lower()
                 for pr in b.get("props", [])
@@ -267,6 +337,7 @@ class Plan:
 
             # Advance state to end of beat i for beat i + 1
             cur_held = dict(held_state)
+            cur_face = dict(face_state)
             cur_placed = list(placed_by_set.get(cur_set, []))
             cur_pos = {k: list(v[:3]) for k, v in (b.get("place") or {}).items()}
             for d in b.get("do", []):
@@ -274,6 +345,29 @@ class Plan:
                 w = d.get("who")
                 if not w:
                     continue
+                if v in ("face", "expression"):
+                    fn = _canon_face(d.get("face") if "face" in d else d.get("expression"))
+                    if fn in (None, "neutral") or "until" in d or d.get("hold") is False:
+                        cur_face.pop(w, None)
+                    else:
+                        cur_face[w] = (fn, bool(d.get("carry", False)))
+                elif v == "react":
+                    kind = d.get("kind", "shock")
+                    rface = _canon_face(d.get("face") or ("worried" if kind == "worry" else ("relieved" if kind == "relief" else "surprised")))
+                    if rface in (None, "neutral") or d.get("hold") is False:
+                        cur_face.pop(w, None)
+                    else:
+                        cur_face[w] = (rface, bool(d.get("carry", False)))
+                elif v == "shock":
+                    cur_face[w] = ("shock", False)
+                elif v == "flash":
+                    cur_face[w] = ("surprised", False)
+                elif "face" in d and d["face"] is not None:
+                    fn = _canon_face(d["face"])
+                    if fn in (None, "neutral"):
+                        cur_face.pop(w, None)
+                    else:
+                        cur_face[w] = (fn, False)
                 if v in ("walk", "run", "scurry", "carry", "ride", "rock_race") and isinstance(d.get("to"), (list, tuple)) and len(d["to"]) >= 2:
                     p0 = cur_pos.get(w, [0.0, 0.0, 0.0])
                     dx, dy = d["to"][0] - p0[0], d["to"][1] - p0[1]
@@ -314,7 +408,42 @@ class Plan:
                     if d.get("to") and "until" not in d:
                         cur_held[d["to"]] = item
             held_state = cur_held
+            face_state = cur_face
             placed_by_set[cur_set] = cur_placed
+            # Compute deterministic outgoing stride phase for actors continuing a move across the cut
+            cur_run_out = {}
+            f0_, f1_ = frames_of(b["_t0"], b["_t1"])
+            T0_, dur_ = f0_ / FPS, (f1_ - f0_) / FPS
+            for w_cont in next_continues:
+                w_acts = [d for d in b.get("do", []) if d.get("who") == w_cont]
+                if not w_acts or w_acts[-1].get("do") not in ("walk", "run", "scurry", "carry"):
+                    continue
+                last_m = w_acts[-1]
+                if last_m.get("stop") is True:
+                    continue
+                p0 = (b.get("place") or {}).get(w_cont, [0.0, 0.0, 0.0])
+                pts = [(p0[0], p0[1])]
+                for prev_m in w_acts[:-1]:
+                    if prev_m.get("do") in ("walk", "run", "scurry", "carry") and prev_m.get("to"):
+                        pts = [(prev_m["to"][0], prev_m["to"][1])]
+                for vp in (last_m.get("via") or []):
+                    pts.append((vp[0], vp[1]))
+                pts.append((last_m["to"][0], last_m["to"][1]))
+                dist_m = sum(math.hypot(q[0] - p[0], q[1] - p[1]) for p, q in zip(pts, pts[1:]))
+                t_start = _at(b, last_m.get("at", 0.0), T0_)
+                rem = max(0.15, dur_ - t_start)
+                gait_m = W.resolve_gait(last_m["do"], last_m.get("style"))
+                in_r = b["_in_run"].get(w_cont)
+                start_mv = bool(in_r and t_start <= 0.08)
+                phi_in = in_r["phi"] if start_mv else None
+                t_dur = (float(last_m["dur"]) if "dur" in last_m
+                         else (rem if dist_m / rem >= 4.5 else None))
+                end_phi = W.estimate_end_phi(dist_m, gait=gait_m, start_moving=start_mv, stop_at_end=False,
+                                             phi0=phi_in, target_dur=t_dur, speed=last_m.get("speed"))
+                dx_, dy_ = pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]
+                yw_ = math.degrees(math.atan2(-dx_, dy_)) if math.hypot(dx_, dy_) > 1e-4 else p0[2]
+                cur_run_out[w_cont] = dict(gait=gait_m, phi=end_phi, yaw=yw_, speed=last_m.get("speed"))
+            run_state = cur_run_out
             prev_set = cur_set
             prev_look = eff_look
 
@@ -689,6 +818,90 @@ def _depth_at(a, t):
 
 # ------------------------------------------------------------------ build one beat
 
+_SCRIPT_EMOTIONS = (
+    ("surprised", {"surprised", "surprise", "shocked", "shock", "stunned", "gasped", "gasp", "astonished"}),
+    ("worried", {"worried", "worry", "nervous", "scared", "afraid", "uneasy", "panicked", "anxious", "dread"}),
+    ("relieved", {"relieved", "relief", "exhaled", "exhale", "phew"}),
+    ("happy", {"happy", "smiling", "smile", "grinned", "delighted", "cheerful"}),
+)
+_DANGER_WORDS = {"danger", "threat", "trap", "monster", "alarm", "warning", "approaching"}
+_SAFETY_WORDS = {"safe", "passed", "cleared", "escaped", "gone"}
+
+
+def _pick_experiencer(clause_words, actors):
+    """Pick the single character referenced in this clause (named actor, or narrator on first-person)."""
+    low_set = {_norm(w) for w in clause_words}
+    for name in actors:
+        if name.lower() in low_set:
+            return name
+    if low_set & {"i", "my", "me", "i'm", "i've"}:
+        for pref in ("me", "narrator", "hero"):
+            if pref in actors:
+                return pref
+        return next(iter(actors), None)
+    return None
+
+
+def _apply_inferred_faces(b, actors, at, dur, explicit_actors, sudden_events, in_face):
+    if not actors:
+        return
+    words = _words(b.get("text", ""))
+    inferred_for = set()
+
+    # 1. Explicit emotion words written in the script (honored first, timed to the word)
+    for wi, raw in enumerate(words):
+        nw = _norm(raw)
+        matched = None
+        for expr, vocab in _SCRIPT_EMOTIONS:
+            if nw in vocab:
+                matched = expr
+                break
+        if not matched:
+            continue
+        lo = max(0, wi - 5)
+        hi = min(len(words), wi + 4)
+        who = _pick_experiencer(words[lo:hi], actors)
+        if who and who not in explicit_actors and (who, matched) not in inferred_for:
+            actors[who].face(at("w%d" % wi), matched)
+            inferred_for.add((who, matched))
+
+    # 2. Clear sudden-event beats -> surprised strictly AFTER the event (never before)
+    for t_ev, kind, src_actor in sudden_events:
+        if kind == "knock":
+            # Listener (someone other than the knocker) reacts after knock #1
+            target = next((n for n in actors if n != src_actor), None)
+            delay = 0.15
+        elif kind == "flash":
+            target = src_actor if src_actor in actors else next(iter(actors), None)
+            delay = 0.12
+        else:
+            target = next(iter(actors), None)
+            delay = 0.12
+        if target and target not in explicit_actors and not any(w == target for w, _ in inferred_for):
+            t_react = min(max(0.0, dur - 0.1), t_ev + delay)
+            actors[target].face(t_react, "surprised")
+            inferred_for.add((target, "surprised"))
+
+    # 3. Danger becoming visible -> worried; safety/danger passing -> relieved (only if previously tense)
+    for wi, raw in enumerate(words):
+        nw = _norm(raw)
+        lo, hi = max(0, wi - 5), min(len(words), wi + 4)
+        if nw in _DANGER_WORDS:
+            who = _pick_experiencer(words[lo:hi], actors)
+            if who and who not in explicit_actors and (who, "worried") not in inferred_for:
+                actors[who].face(at("w%d" % wi), "worried")
+                inferred_for.add((who, "worried"))
+        elif nw in _SAFETY_WORDS:
+            who = _pick_experiencer(words[lo:hi], actors)
+            tense = {n for n, f in in_face.items() if f in ("worried", "surprised", "shock", "terror")}
+            tense |= {w for w, f in inferred_for if f in ("worried", "surprised")}
+            cands = [who] if (who and who in tense) else sorted(tense)
+            for tgt in cands:
+                if tgt in actors and tgt not in explicit_actors and (tgt, "relieved") not in inferred_for:
+                    actors[tgt].face(at("w%d" % wi), "relieved")
+                    inferred_for.add((tgt, "relieved"))
+
+
 def build_beat(plan, i):
     global BELLY
     BELLY = plan.p.get("belly", True)
@@ -740,20 +953,87 @@ def build_beat(plan, i):
                   size=tuple(v * cpr.get("scale", 1.0) for v in propinfo.size(cpr["prop"])))
         S.props.append(lp)
         carried_world_props[cpr["prop"]] = lp
+    # Restore carried-over expressions across cuts in the same location
+    for name, fn in (b.get("_in_face") or {}).items():
+        if name in actors and fn and fn != "neutral":
+            actors[name].face(0.0, fn)
     busy, falls, walkers, reactions, actions = set(), [], [], [], []
-    for d in b.get("do", []):
+    explicit_face_actors = set()
+    sudden_events = []  # (t_event, kind, actor_or_none)
+    grabbed_items = {}  # prop_name -> grab time t (also hides matching floor/table props declared in b["props"])
+    in_run = b.get("_in_run") or {}
+    cont_cut = set(b.get("_cont_cut") or [])
+    do_list = b.get("do", [])
+    for idx_d, d in enumerate(do_list):
         verb = d["do"]
         t = at(d.get("at", 0.0))
         if verb == "sfx":
             S.effect(t, "sfx", name=d["name"], gain=d.get("gain", 0.8), dur=d.get("dur"))
+            if d["name"] in ("fire_alarm", "wood_knock"):
+                sudden_events.append((t, d["name"], None))
             continue
         a = actors[d["who"]]
         busy.add(d["who"])
+        if d.get("face") is not None or verb in ("face", "expression", "shock", "react"):
+            explicit_face_actors.add(d["who"])
         if verb in ("walk", "run", "scurry", "carry"):
             # Keep held props steady in front when walking instead of swinging the arm overhead
             holding_now = d["who"] in open_holds and open_holds[d["who"]][1] <= t + 0.05 <= open_holds[d["who"]][2]
-            gait = "carry" if (verb == "walk" and holding_now) else ("walk" if verb == "walk" else verb)
-            W.walk(a, t, d["to"][0], d["to"][1], scene=S, gait=gait, stop_at_end=d.get("stop", verb != "run"))
+            base_gait = "carry" if (verb == "walk" and holding_now) else ("walk" if verb == "walk" else verb)
+            gait = W.resolve_gait(base_gait, d.get("style"))
+            G = W.P["gaits"][gait]
+            # Look ahead to the next physical action on this actor so runs never pause awkwardly before a cut/grab/chain
+            next_same = None
+            for nxt in do_list[idx_d + 1:]:
+                if nxt.get("who") == d["who"] and nxt.get("do") not in ("face", "expression", "sfx", "look", "hold", "flash"):
+                    next_same = nxt
+                    break
+            prev_lr = (getattr(a, "_wk", None) or {}).get("last_run")
+            chained_here = bool(prev_lr and not prev_lr.get("stopped") and abs(t - prev_lr["t1"]) <= 0.12)
+            incoming_cut = (not chained_here) and (d["who"] in in_run) and (t <= 0.08)
+            start_moving = chained_here or incoming_cut or bool(d.get("start_moving", False))
+            phi0 = prev_lr["phi"] if chained_here else (in_run[d["who"]]["phi"] if incoming_cut else None)
+            if d.get("face"):
+                a.face(t, _canon_face(d["face"]))
+            # Compute total path distance for realistic arrival pacing
+            ax0, ay0 = a.value("root.x", t), a.value("root.y", t)
+            pts_p = [(ax0, ay0)] + [(vp[0], vp[1]) for vp in (d.get("via") or [])] + [(d["to"][0], d["to"][1])]
+            dist_p = sum(math.hypot(q[0] - p[0], q[1] - p[1]) for p, q in zip(pts_p, pts_p[1:]))
+            continues_out = (next_same is None) and (d["who"] in cont_cut) and (d.get("stop") is not True)
+            chains_out = bool(next_same and next_same.get("do") in ("walk", "run", "scurry", "carry"))
+            if "stop" in d:
+                stop_at_end = bool(d["stop"])
+            elif continues_out or chains_out:
+                stop_at_end = False
+            else:
+                # Default to a clean brake/settle when a run finishes inside a beat (no mid-lean freeze)
+                stop_at_end = True
+            target_dur = None
+            into_act = False
+            if "dur" in d and d["dur"] is not None:
+                target_dur = max(0.10, float(d["dur"]))
+            elif "until" in d and d["until"] is not None:
+                tu = dur if str(d["until"]).strip().lower() == "end" else at(d["until"])
+                if tu > t + 0.08:
+                    target_dur = tu - t
+            elif continues_out:
+                rem = dur - t
+                min_v = G.get("min_speed", 4.5) * 0.72
+                if rem > 0.12 and dist_p / rem >= min_v:
+                    target_dur = rem
+            elif next_same is not None:
+                t_next = at(next_same.get("at", 0.0))
+                nv = next_same.get("do")
+                lead = 0.16 if nv in ("pick_up", "grab", "set_down", "put_down") else (0.08 if nv in ("give", "knock") else 0.0)
+                avail = t_next - lead - t
+                min_v = G.get("min_speed", 4.5) * 0.75
+                if avail > 0.18 and dist_p / avail >= min_v and dist_p / avail <= 26.0:
+                    target_dur = avail
+                    if nv in ("pick_up", "grab", "set_down", "put_down"):
+                        into_act = True
+            W.walk(a, t, d["to"][0], d["to"][1], scene=S, gait=gait, stop_at_end=stop_at_end,
+                   start_moving=start_moving, phi0=phi0, target_dur=target_dur,
+                   speed=d.get("speed"), via=d.get("via"), into_action=into_act)
             walkers.append((t, a))
             if d.get("plow"):                        # sunk and moving: floor chunks and dust kick up along the path
                 px, py = a.value("root.x", t), a.value("root.y", t)
@@ -811,8 +1091,21 @@ def build_beat(plan, i):
             A.wave(a, t, side=d.get("side", "r"), face=d.get("face", "happy"))
         elif verb == "point":
             A.point(a, t, at_xy=tuple(d.get("xy", (0.0, 8.0))), face=d.get("face"))
-        elif verb == "face":
-            a.face(t, d["face"])
+        elif verb in ("face", "expression"):
+            expr = _canon_face(d.get("face") if "face" in d else d.get("expression"))
+            a.face(t, None if expr == "neutral" else expr)
+            if "until" in d and str(d["until"]).strip().lower() != "end":
+                t_end = at(d["until"])
+                if t_end > t:
+                    a.face(t_end, None)
+        elif verb == "flash":                        # visible flash/sparkle on an actor (e.g. warning watch flash)
+            ax, ay = a.value("root.x", t), a.value("root.y", t)
+            yw = math.radians(a.value("root.yaw", t))
+            fx, fy = ax - math.sin(yw) * 1.1, ay + math.cos(yw) * 1.1
+            S.effect(t, "sparkle", pos=(fx, fy, 3.2), n=d.get("n", 4), area=0.7, size=0.95)
+            S.effect(t, "sfx", name=d.get("sfx", "sparkle"), gain=d.get("gain", 0.75))
+            sudden_events.append((t, "flash", d["who"]))
+            reactions.append((t, a))
         elif verb == "turn":
             W.turn(a, t, d.get("yaw", 0.0), scene=S)
         elif verb == "alive":
@@ -888,16 +1181,22 @@ def build_beat(plan, i):
         elif verb in ("pick_up", "grab"):            # deliberate reach + lift prop from world into hand
             item = d["item"]
             t_end = at(d["until"]) if "until" in d else dur
-            if d.get("pos"):
-                px, py = d["pos"][0], d["pos"][1]
-                W.face(a, max(0.0, t - 0.42), px, py, scene=S)
-            elif item in carried_world_props:
-                px, py = carried_world_props[item]["pos"][:2]
-                W.face(a, max(0.0, t - 0.42), px, py, scene=S)
-            W.release(a, max(0.0, t - 0.30))
+            lr = (getattr(a, "_wk", None) or {}).get("last_run")
+            run_end = lr["t1"] if lr else 0.0
+            t_face = max(run_end, t - 0.42)
+            px_py = d.get("pos") or (carried_world_props[item]["pos"][:2] if item in carried_world_props else None)
+            if px_py:
+                ax_, ay_ = a.value("root.x", t_face), a.value("root.y", t_face)
+                hd_ = math.degrees(math.atan2(-(px_py[0] - ax_), (px_py[1] - ay_)))
+                cur_y = a.value("root.yaw", t_face)
+                if abs(((hd_ - cur_y + 180) % 360) - 180) > 22:
+                    W.face(a, t_face, px_py[0], px_py[1], scene=S)
+            # Never release the walk/plant layer before a preceding run finishes (eliminates mid-run leg snap)
+            W.release(a, max(run_end, max(0.0, t - 0.24)))
             A.pick_up(a, t, side=d.get("side", "r"), face=d.get("face"), scene=S)
             hold_item(a, item, t, t_end)
             open_holds[d["who"]] = a.held[-1]
+            grabbed_items[item] = round(t, 3)
             if item in carried_world_props:
                 vis = carried_world_props[item].setdefault("vis", [[0.0, True]])
                 vis.append([round(t, 3), False])
@@ -912,6 +1211,8 @@ def build_beat(plan, i):
             W.release(a, max(0.0, t - 0.26))
             contacts = A.knock(a, t, count=count, interval=interval, side=d.get("side", "r"),
                                face=d.get("face"), scene=S)
+            if contacts:
+                sudden_events.append((contacts[0], "knock", d["who"]))
             sfx_name = d.get("sfx", "wood_knock")
             gain = float(d.get("gain", 0.85))
             for tk in contacts:
@@ -1119,6 +1420,10 @@ def build_beat(plan, i):
             a.visible = [(0.0, False), (t, True)]
         else:
             raise ValueError("unknown verb %r in beat %d" % (verb, i))
+    # Conservative expression inference for actors without explicit face/expression cues in this beat.
+    # Honors script emotion words first; falls back to clear story beats (surprise after sudden event,
+    # worry on visible danger, relief after safety). Never touches background extras or ordinary movement.
+    _apply_inferred_faces(b, actors, at, dur, explicit_face_actors, sudden_events, b.get("_in_face") or {})
     for d in b.get("do", []):
         if d.get("do") == "turkey":                  # turkeys born from a person appear when the person vanishes
             for tk in b.get("turkeys", []):
@@ -1186,6 +1491,8 @@ def build_beat(plan, i):
                 lp["vis"] = [[0.0, sh <= 0.0]] + ([[sh, True]] if sh > 0 else [])
                 if pr.get("hide") is not None:
                     lp["vis"].append([at(pr["hide"]), False])
+            elif pr["prop"] in grabbed_items:
+                lp["vis"] = [[0.0, True], [grabbed_items[pr["prop"]], False]]
             S.props.append(lp)
             continue
         # simple boxes: {"pos": [x, y, z_bottom], "size": [...], "color"}
@@ -1260,7 +1567,7 @@ def build_beat(plan, i):
             if "punch" in sh:
                 C.punch(c, at(sh["punch"]), sh.get("punch_amount", 0.13))
     else:
-        _auto_shots(S, i, group, falls, walkers, reactions + actions, dur)
+        _auto_shots(S, i, b, actors, group, falls, walkers, reactions + actions, dur)
     return S
 
 
@@ -1289,8 +1596,55 @@ def _blocked(S, t, others, samples=(0.05, 0.5)):
     return False
 
 
-def _auto_shots(S, i, group, falls, walkers, reactions, dur):
-    """Coverage with a cut every <= 2.2 s. Hook beat (i == 0): punchy push + follow from frame 1."""
+def _plan_opening_shot(S, b, actors, group, falls, walkers, reactions):
+    """Deterministic script-and-action-driven opening shot for Beat 0 (first 1-3 s).
+    Chooses subject, framing, angle, and camera move from this story's actual first-beat hook instead of a
+    stock identical walk-in or pull-out. Rerendering the same plan always yields the exact same shot."""
+    dos = b.get("do", [])
+    # 1. Animated prop hook (e.g., reflection lifting a chair while narrator stands still)
+    moving_props = [p for p in S.props if p.get("path") and len(p["path"]) > 1]
+    if moving_props:
+        mp = moving_props[0]
+        pdict = dict(pos=mp["pos"], size=mp["size"], yaw=mp.get("yaw", 0))
+        subj = list(group[:2]) + [pdict] if group else pdict
+        return dict(subj=subj, size="medium", height="chest", az=-22, move="orbit", amount=0.14, follow=False)
+    # 2. Flashing / buzzing / camera-snap object hook (e.g., warning watch buzzing + narrator reacting)
+    flash_d = next((d for d in dos if d.get("do") in ("flash", "photo", "selfie") and d.get("who") in actors), None)
+    if flash_d:
+        a = actors[flash_d["who"]]
+        return dict(subj=a, size="close", height="chest", az=12, move="push", amount=0.28, follow=False,
+                    punch=next((t for t, act in reactions if act is a and t < 1.4), None))
+    # 3. Peel-away / separation hook (mover starts near a still owner <= 7 studs and separates, e.g., shadow)
+    movers = [d["who"] for d in dos if d.get("do") in ("walk", "run", "scurry", "carry") and d.get("who") in actors]
+    still = [n for n in sorted(actors) if n not in movers]
+    if movers and still:
+        a_still, a_mov = actors[still[0]], actors[movers[0]]
+        d_sep = math.hypot(a_still.value("root.x", 0.0) - a_mov.value("root.x", 0.0),
+                           a_still.value("root.y", 0.0) - a_mov.value("root.y", 0.0))
+        if d_sep <= 7.0:
+            return dict(subj=[a_still, a_mov], size="medium", height="chest", az=-18, move="pull",
+                        amount=0.16, follow=False)
+    # 4. Expressive sprint / chase / dash hook
+    run_d = next((d for d in dos if d.get("do") in ("run", "scurry") and d.get("who") in actors), None)
+    if run_d:
+        st = str(run_d.get("style", "")).lower()
+        a = actors[run_d["who"]]
+        if st in ("panic", "chase"):
+            return dict(subj=a, size="medium", height="chest", az=34, move="push", amount=0.35, follow=True)
+        if st == "dash":
+            return dict(subj=a, size="medium", height="chest", az=-26, move="push", amount=0.28, follow=True)
+        return dict(subj=a, size="medium", height="chest", az=22, move="push", amount=0.38, follow=True)
+    # 5. Immediate reaction / grab / knock / reveal hook
+    if reactions:
+        t_r, a_r = reactions[0]
+        return dict(subj=a_r, size="close" if len(group) == 1 else "medium", height="chest", az=-14,
+                    move="push", amount=0.28, follow=False, punch=t_r if t_r < 1.5 else None)
+    return dict(subj=group if len(group) > 1 else (group[0] if group else None),
+                size="medium", height="chest", az=18, move="push", amount=0.35, follow=bool(walkers))
+
+
+def _auto_shots(S, i, b, actors, group, falls, walkers, reactions, dur):
+    """Coverage with a cut every <= 2.2 s. Beat 0 picks its opening shot from the story's actual hook."""
     cuts = [0.0]
     for t, a in falls:                       # a low kick shot 0.35 s before every impact
         cuts.append(max(0.0, t - 0.35))
@@ -1315,13 +1669,25 @@ def _auto_shots(S, i, group, falls, walkers, reactions, dur):
                         pose_t=fall[0] + 0.3)
             C.kick(sh, fall[0])
             continue
+        if i == 0 and k == 0:
+            op = _plan_opening_shot(S, b, actors, group, falls, walkers, reactions)
+            if op["subj"] is not None:
+                sh = C.shot(S, c, op["subj"], size=op["size"], height=op["height"], az=op["az"],
+                            move=op["move"], amount=op["amount"], follow=op["follow"])
+                if op.get("punch") is not None:
+                    C.punch(sh, op["punch"], 0.14)
+                continue
         size, height, az = AUTO[(i * 3 + k) % len(AUTO)]
         subj = walker or (group if len(group) > 1 and size != "close" else (group[0] if group else None))
         if subj is None:
             continue
-        hook = i == 0 and k == 0
-        sh = C.shot(S, c, subj, size="medium" if hook else size, height=height, az=az,
-                    move="push", amount=0.45 if hook else 0.25, follow=bool(walker))
+        # If actor-relative az would swing behind -y (into storefront/back walls), mirror az to the open +y side
+        if walker is not None:
+            wy = walker.value("root.yaw", c)
+            waz = ((wy + az + 180) % 360) - 180
+            if abs(waz) > 105:
+                az = -az
+        sh = C.shot(S, c, subj, size=size, height=height, az=az, move="push", amount=0.25, follow=bool(walker))
         r = next((t for t, a in reactions if c <= t < c + 1.0), None)
         if r is not None:
             C.punch(sh, r, 0.13)

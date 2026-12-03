@@ -86,6 +86,29 @@ class Kit:
         bmesh.ops.scale(bm, vec=scale, verts=bm.verts)
         return self._ob(bm, color, loc, (0, 0, 0), rough, emit, 0.0, True)
 
+    def text(self, body, loc, size, color, rot=(90, 0, 180), extrude=0.03, emit=0.0):
+        """3D text parented to the prop root (default rot faces +y toward camera)."""
+        cu = bpy.data.curves.new(self.name + "_txt", "FONT")
+        cu.body = body
+        cu.size = size
+        cu.extrude = extrude
+        cu.align_x = "CENTER"
+        cu.align_y = "CENTER"
+        for path in (r"C:\Windows\Fonts\ARLRDBD.TTF", r"C:\Windows\Fonts\arialbd.ttf",
+                     S.os.path.join(S.ROOT, "assets", "fonts", "Montserrat-800.ttf")):
+            try:
+                cu.font = bpy.data.fonts.load(path, check_existing=True)
+                break
+            except Exception:
+                continue
+        ob = bpy.data.objects.new(self.name + "_txt", cu)
+        bpy.context.scene.collection.objects.link(ob)
+        ob.parent = self.root
+        ob.location = loc
+        ob.rotation_euler = tuple(math.radians(a) for a in rot)
+        ob.data.materials.append(_m(color, 0.45, emit))
+        return ob
+
 
 # ------------------------------------------------------------------ hand props
 
@@ -688,13 +711,66 @@ def dumbbell(k):
         k.cyl(0.24, 0.14, (sx * 0.72, 0, 0.35), "#374151", rot=(0, 90, 0), rough=0.55)
 
 
+def photo_backdrop(k):
+    """Classic school picture-day portrait backdrop stand (blue cloth on metal T-stand)."""
+    for sx in (-3.1, 3.1):
+        k.cyl(0.11, 7.4, (sx, 0.0, 3.7), "#1f2937", rough=0.45)                   # upright poles
+        k.box((1.3, 1.2, 0.14), (sx, 0.0, 0.07), "#111827", rough=0.5)            # stand feet
+    k.cyl(0.10, 6.5, (0.0, 0.0, 7.35), "#1f2937", rot=(0, 90, 0), rough=0.45)     # top crossbar
+    k.box((5.8, 0.12, 6.6), (0.0, 0.04, 3.95), "#2563eb", rough=0.88, bevel=0.02) # blue studio cloth
+    k.box((4.4, 0.08, 5.2), (0.0, 0.09, 4.15), "#3b82f6", rough=0.9, bevel=0.02)  # soft lighter center
+
+
+def missing_poster(k):
+    """Police station sidewalk notice stand displaying a crisp MISSING poster dated 15 YEARS AGO."""
+    # Navy metal stand + framed corkboard (base at z = 0, front faces +y)
+    for sx in (-1.45, 1.45):
+        k.box((0.24, 0.28, 6.2), (sx, 0.0, 3.1), "#1e3a8a", rough=0.45, bevel=0.03)
+        k.box((0.55, 0.9, 0.18), (sx, 0.0, 0.09), "#0f172a", rough=0.5, bevel=0.03)
+    k.box((3.2, 0.32, 4.1), (0.0, 0.0, 4.35), "#1e3a8a", rough=0.45, bevel=0.05)  # outer frame
+    k.box((2.85, 0.22, 3.72), (0.0, 0.10, 4.35), "#c18f59", rough=0.85, bevel=0.02)  # corkboard
+    # Crisp white MISSING poster pinned front-and-center
+    k.box((2.35, 0.08, 3.28), (0.0, 0.21, 4.35), "#f8fafc", rough=0.72, bevel=0.01)
+    k.box((2.18, 0.06, 0.56), (0.0, 0.25, 5.62), "#dc2626", emit=0.25, bevel=0.01)   # red MISSING header bar
+    k.text("MISSING", (0.0, 0.30, 5.61), 0.42, "#ffffff", emit=0.35)
+    # Blocky Roblox boy portrait (classic silhouette: white head, red shirt, dark hair & eyes)
+    k.box((1.55, 0.05, 1.55), (0.0, 0.25, 4.46), "#bfdbfe", rough=0.75, bevel=0.01)  # portrait sky backdrop
+    k.box((0.76, 0.06, 0.68), (0.0, 0.28, 4.08), "#ef4444", rough=0.6, bevel=0.01)   # red torso
+    for sx in (-0.52, 0.52):
+        k.box((0.24, 0.06, 0.62), (sx, 0.28, 4.08), "#f8fafc", rough=0.6, bevel=0.01)  # white arms
+    k.box((0.56, 0.07, 0.54), (0.0, 0.29, 4.72), "#f8fafc", rough=0.55, bevel=0.03)  # white head
+    k.box((0.62, 0.08, 0.18), (0.0, 0.30, 4.98), "#1f2937", rough=0.7, bevel=0.01)   # dark hair cap
+    for sx in (-0.12, 0.12):
+        k.box((0.08, 0.08, 0.10), (sx, 0.32, 4.76), "#111827", bevel=0.0)            # eyes
+    k.box((0.24, 0.08, 0.07), (0.0, 0.32, 4.58), "#111827", bevel=0.0)               # eerie wide smile
+    # Red pushpins
+    for sx in (-0.98, 0.98):
+        k.sphere(0.08, (sx, 0.28, 5.88), "#ef4444", rough=0.35)
+    # Date line clearly legible below portrait
+    k.box((2.20, 0.05, 0.48), (0.0, 0.25, 3.28), "#fef08a", rough=0.7, bevel=0.01)   # highlighted date strip
+    k.text("15 YEARS AGO", (0.0, 0.30, 3.28), 0.23, "#111827", extrude=0.025)
+    k.box((1.65, 0.04, 0.07), (0.0, 0.25, 2.90), "#64748b", bevel=0.0)               # subtext bar
+
+
+def chair(k):
+    """Simple chunky wooden chair (can sit on floor or be lifted/animated via prop path)."""
+    wood = "#8a5a33"
+    dark = "#6b4223"
+    k.box((1.9, 1.8, 0.26), (0, 0, 1.55), wood, rough=0.6, bevel=0.04)               # seat
+    k.box((1.9, 0.24, 1.9), (0, -0.78, 2.55), wood, rough=0.6, bevel=0.04)           # backrest
+    for sx in (-0.78, 0.78):
+        for sy in (-0.72, 0.72):
+            k.box((0.24, 0.24, 1.5), (sx, sy, 0.75), dark, rough=0.65, bevel=0.02)   # legs
+
+
 BUILDERS = {name: fn for name, fn in globals().items() if callable(fn) and name in (
     "controller mug knife soda toothbrush ticket remote remote_floor cookie pizza_slice homework homework_desk lamp "
     "lamp_broken mud cookie_jar plates_broken plate_stack tray pizza_box nest night_light console skateboard bike "
     "swing_set bleachers stairs marker pool_noodle oven_mitt mailbag microphone soccer_ball cereal_bowl wedding_arch "
     "rocking_chair shelf_photo sandbox slide jungle_gym exam_bed medical_cabinet maze_door maze_slab door_leaf "
     "statue_broken puddle fallen_slab map_paper map_stack map_pile pizza_box_open finish_ribbon "
-    "watch backpack flood_wave coffee_spill soup_bowl delivery_bag one_star_phone note_card dumbbell").split()}
+    "watch backpack flood_wave coffee_spill soup_bowl delivery_bag one_star_phone note_card dumbbell "
+    "photo_backdrop missing_poster chair").split()}
 
 
 def build(name, parent=None):

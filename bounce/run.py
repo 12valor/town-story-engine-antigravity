@@ -102,6 +102,9 @@ def main():
     if dev_info:
         print("RENDER_DEVICE", json.dumps(dev_info))
         print(render_device.format_render_log(dev_info))
+    for line in r.stdout.splitlines():
+        if line.strip().startswith("FACE_UNSUPPORTED "):
+            print(line.strip())
     import post
     post.captions(fdir, data)
     post.sheet(fdir, out, data["fps"])

@@ -120,23 +120,58 @@ def _prop_xyz(path, t):
 
 
 def _hook_action(S, secs=1.0, fps=24):
-    """Does something big happen in the hook's first second? Any of: a person moves 2.5+ studs (run, fall, launch,
-    crowd surge; measured as the farthest point from where they started, so a fall-and-bounce counts), a moving
-    prop travels 2.5+ studs (crash, thrown object, vehicle), or a body visibly changes size (girth 0.3+)."""
-    fr = S.bake(fps)["frames"][:int(secs * fps)]
-    people = size = 0.0
-    for n in fr[0]["actors"]:
-        p0, g0 = fr[0]["actors"][n]["loc"], fr[0]["actors"][n].get("girth", 0.0)
+    """Does the opening second show a real, visible story hook (not a static idle)?
+    Accepts any concrete visual hook in [0, secs]:
+      - actor motion >= 2.5 studs (run, fall, chase, launch)
+      - moving/lifted prop >= 1.0 stud (chair lifting in a mirror, crash, flying object)
+      - visible body transform >= 0.3 (girth / bug stage)
+      - two-actor separation >= 1.5 studs (shadow peeling away from its owner)
+      - visual effect (flash/sparkle/impact/dust) paired with character acting or face change
+      - strong first-second acting (joint swing >= 38 deg) with face change or reflection asymmetry >= 32 deg.
+    """
+    bk = S.bake(fps)
+    fr = bk["frames"][:max(2, int(secs * fps))]
+    people = size = joint_act = split = asym = 0.0
+    face_change = False
+    actor_names = [n for n in fr[0]["actors"] if not n.startswith("_spot")]
+    joint_excursion = {}
+    for n in actor_names:
+        a0 = fr[0]["actors"][n]
+        p0, g0, b0, f0 = a0["loc"], a0.get("girth", 0.0), a0.get("bug", 0.0), a0.get("face")
+        j0 = a0["joints"]
+        max_j = 0.0
         for f in fr:
-            people = max(people, math.dist(p0, f["actors"][n]["loc"]))
-            size = max(size, abs(f["actors"][n].get("girth", 0.0) - g0))
+            af = f["actors"][n]
+            people = max(people, math.dist(p0, af["loc"]))
+            size = max(size, abs(af.get("girth", 0.0) - g0), abs(af.get("bug", 0.0) - b0))
+            if af.get("face") != f0:
+                face_change = True
+            for part in ("Torso", "Head", "Left Arm", "Right Arm"):
+                if part in j0 and part in af["joints"]:
+                    dj = max(abs(af["joints"][part][k] - j0[part][k]) for k in range(3)) * 57.2958
+                    max_j = max(max_j, dj)
+        joint_excursion[n] = max_j
+        joint_act = max(joint_act, max_j)
+    # Two-actor divergence (shadow peeling away) or asymmetric action (reflection moving while owner is still)
+    for idx_a in range(len(actor_names)):
+        for idx_b in range(idx_a + 1, len(actor_names)):
+            na, nb = actor_names[idx_a], actor_names[idx_b]
+            d0 = math.dist(fr[0]["actors"][na]["loc"], fr[0]["actors"][nb]["loc"])
+            for f in fr:
+                split = max(split, abs(math.dist(f["actors"][na]["loc"], f["actors"][nb]["loc"]) - d0))
+            asym = max(asym, abs(joint_excursion[na] - joint_excursion[nb]))
     props = 0.0
     for p in S.props:
         if p.get("path") and len(p["path"]) > 1:
             q0 = _prop_xyz(p["path"], 0.0)
             props = max(props, max(math.dist(q0, _prop_xyz(p["path"], j / fps)) for j in range(len(fr))))
-    ok = people >= 2.5 or props >= 2.5 or size >= 0.3
-    return ok, "people move max %.1f studs, props %.1f, size change %.2f" % (people, props, size)
+    fx_hook = any(e.get("kind") in ("flash", "sparkle", "impact", "dust") and 0.0 <= e.get("t", 9e9) <= secs
+                  for e in bk.get("effects", []))
+    ok = (people >= 2.5 or props >= 1.0 or size >= 0.3 or split >= 1.5
+          or (fx_hook and (joint_act >= 18.0 or face_change))
+          or (joint_act >= 38.0 and (face_change or asym >= 32.0)))
+    return ok, ("people %.1f studs, props %.1f, split %.1f, joint %.0f deg, fx=%s, face=%s, size %.2f"
+                % (people, props, split, joint_act, fx_hook, face_change, size))
 
 
 def cmd_check(a):
