@@ -612,6 +612,37 @@ def pick_up(a, t, side="r", face=None, scene=None):
     return t + 0.34
 
 
+def event_reaction(a, t, kind, look_xy=None):
+    """A single post-trigger performance. Keep its offsets separate from authored keys."""
+    if kind == "flash":
+        pose = {"head.nod": -12, "torso.pitch": -5, "larm.swing": 15}
+        attack, hold, release = 0.10, 0.14, 0.42
+    elif kind == "fire_alarm":
+        pose = {"head.nod": -8, "torso.pitch": -8, "larm.swing": 30, "rarm.swing": 22}
+        attack, hold, release = 0.13, 0.25, 0.70
+    else:
+        pose = {"head.nod": 5, "head.tilt": -7, "torso.pitch": -6, "rarm.swing": 17}
+        attack, hold, release = 0.17, 0.32, 0.68
+
+    body = anim.Channel()
+    for offset, amount in ((0.05, 0), (attack, 1), (attack + hold, 0.55), (release, 0)):
+        body.key(t + offset, amount)
+    turn = anim.Channel()
+    if look_xy is not None:
+        yaw = max(-35, min(35, -_local_angle(a, t, look_xy) * 0.8))
+        for offset, angle in ((0, 0), (0.10, yaw), (attack + hold, yaw * 0.75), (release, 0)):
+            turn.key(t + offset, angle)
+
+    @a.layer
+    def _reaction(actor, now):
+        if not t < now < t + release:
+            return {}
+        out = {channel: degrees * body.sample(now) for channel, degrees in pose.items()}
+        out["head.turn"] = turn.sample(now)
+        out["torso.twist"] = out["head.turn"] * 0.22 * body.sample(now)
+        return out
+
+
 def react(a, t, style="surprise", look_xy=None, hold=0.8, face=None, scene=None):
     """Readable character reaction with subtle anticipation head-turn/weight-shift and held expression."""
     turn = 0.0

@@ -18,6 +18,7 @@ plan.json
             {"who": "leo", "do": "face", "face": "love", "at": "w5"},
             {"who": "leo", "do": "fall", "at": "w9"}],                          fall: the IMPACT lands at that word
      "shots": [{"at": "w0", "on": "leo", "size": "medium", "height": "chest", "az": 45, "follow": true}],  optional
+     "shot_lighting": true,   optional side key and edge light for close coverage (default true)
      "life": [4, 2],            extras: walkers, idle groups (default from the set; [0, 0] = nobody)
      "bus": "w2",               a school bus passes behind (school_front)
      "sfx": [["sparkle", "w5", 0.5]],
@@ -122,12 +123,16 @@ def validate_plan(plan_dict):
     Returns list of (beat_index, message) errors. Never silently accepts unsupported verbs."""
     errors = []
     cast = plan_dict.get("cast") or {}
+    if "shot_lighting" in plan_dict and not isinstance(plan_dict["shot_lighting"], bool):
+        errors.append((0, "plan shot_lighting must be true or false"))
     held_state = {}      # actor -> item carried across beats
     placed_state = {}    # set_name -> {item_name}
     prev_set = None
 
     for i, b in enumerate(plan_dict.get("beats", [])):
         cur_set = b.get("set", "baseplate")
+        if "shot_lighting" in b and not isinstance(b["shot_lighting"], bool):
+            errors.append((i, "beat shot_lighting must be true or false"))
         if cur_set != prev_set:
             placed_state.setdefault(cur_set, set())
         prev_set = cur_set
@@ -842,9 +847,9 @@ def _pick_experiencer(clause_words, actors):
     return None
 
 
-def _apply_inferred_faces(b, actors, at, dur, explicit_actors, sudden_events, in_face):
-    if not actors:
-        return
+def _apply_inferred_faces(b, actors, at, dur, explicit_actors, sudden_events, in_face, posed):
+    reaction_shots = []
+    settles = []
     words = _words(b.get("text", ""))
     inferred_for = set()
 
@@ -865,22 +870,36 @@ def _apply_inferred_faces(b, actors, at, dur, explicit_actors, sudden_events, in
             actors[who].face(at("w%d" % wi), matched)
             inferred_for.add((who, matched))
 
-    # 2. Clear sudden-event beats -> surprised strictly AFTER the event (never before)
-    for t_ev, kind, src_actor in sudden_events:
+    # 2. Sudden events give the listener time to register the cue before their reaction peaks.
+    for t_ev, kind, src_actor in sorted(sudden_events, key=lambda event: event[0]):
+        start = t_ev + (0.15 if kind in ("knock", "wood_knock") else 0.12)
+        if start >= dur:
+            continue
+        eligible = [a for n, a in actors.items()
+                    if n not in explicit_actors and not any(w == n for w, _ in inferred_for)
+                    and a.visible_at(start)]
+        look_xy = None
         if kind == "knock":
-            # Listener (someone other than the knocker) reacts after knock #1
-            target = next((n for n in actors if n != src_actor), None)
-            delay = 0.15
-        elif kind == "flash":
-            target = src_actor if src_actor in actors else next(iter(actors), None)
-            delay = 0.12
-        else:
-            target = next(iter(actors), None)
-            delay = 0.12
-        if target and target not in explicit_actors and not any(w == target for w, _ in inferred_for):
-            t_react = min(max(0.0, dur - 0.1), t_ev + delay)
-            actors[target].face(t_react, "surprised")
-            inferred_for.add((target, "surprised"))
+            source = actors[src_actor]
+            look_xy = (source.value("root.x", t_ev), source.value("root.y", t_ev))
+            eligible = sorted((a for a in eligible if a is not source),
+                              key=lambda a: math.hypot(a.value("root.x", t_ev) - look_xy[0],
+                                                       a.value("root.y", t_ev) - look_xy[1]))
+        if kind == "flash" and src_actor:
+            eligible = [a for a in eligible if a.name == src_actor]
+        if not eligible:
+            continue
+        target = eligible[0]
+        peak = start + (0.10 if kind in ("flash", "fire_alarm") else 0.14)
+        if target.name not in posed and peak + 0.18 < dur:
+            A.event_reaction(target, start, kind, look_xy)
+            if kind in ("flash", "fire_alarm"):
+                target.face(start + 0.04, "shock")
+            reaction_shots.append((peak, target))
+            resting_face = target.face_at(start) if kind == "flash" else "worried"
+            settles.append((target, peak, peak + 0.6, resting_face))
+        target.face(min(peak, dur - 1e-6), "surprised")
+        inferred_for.add((target.name, "surprised"))
 
     # 3. Danger becoming visible -> worried; safety/danger passing -> relieved (only if previously tense)
     for wi, raw in enumerate(words):
@@ -901,6 +920,11 @@ def _apply_inferred_faces(b, actors, at, dur, explicit_actors, sudden_events, in
                     actors[tgt].face(at("w%d" % wi), "relieved")
                     inferred_for.add((tgt, "relieved"))
 
+    for target, peak, end, face in settles:
+        if end < dur and not any(t > peak for t, _ in target.face_keys):
+            target.face(end, face)
+    return reaction_shots
+
 
 def build_beat(plan, i):
     global BELLY
@@ -909,6 +933,7 @@ def build_beat(plan, i):
     f0, f1 = frames_of(b["_t0"], b["_t1"])
     T0 = f0 / FPS
     S = anim.Scene("beat_%02d" % i, duration=(f1 - f0) / FPS, set_name=b.get("set", "baseplate"))
+    S.shot_lighting = b.get("shot_lighting", plan.p.get("shot_lighting", True))
     if b.get("_eff_look"):
         S.look = b["_eff_look"]
     elif b.get("look"):
@@ -958,6 +983,7 @@ def build_beat(plan, i):
         if name in actors and fn and fn != "neutral":
             actors[name].face(0.0, fn)
     busy, falls, walkers, reactions, actions = set(), [], [], [], []
+    posed = set()  # actors with authored movement that an inferred body reaction could interfere with
     explicit_face_actors = set()
     sudden_events = []  # (t_event, kind, actor_or_none)
     grabbed_items = {}  # prop_name -> grab time t (also hides matching floor/table props declared in b["props"])
@@ -974,6 +1000,8 @@ def build_beat(plan, i):
             continue
         a = actors[d["who"]]
         busy.add(d["who"])
+        if verb not in ("flash", "alive", "hide", "show", "face", "expression"):
+            posed.add(d["who"])
         if d.get("face") is not None or verb in ("face", "expression", "shock", "react"):
             explicit_face_actors.add(d["who"])
         if verb in ("walk", "run", "scurry", "carry"):
@@ -1423,7 +1451,8 @@ def build_beat(plan, i):
     # Conservative expression inference for actors without explicit face/expression cues in this beat.
     # Honors script emotion words first; falls back to clear story beats (surprise after sudden event,
     # worry on visible danger, relief after safety). Never touches background extras or ordinary movement.
-    _apply_inferred_faces(b, actors, at, dur, explicit_face_actors, sudden_events, b.get("_in_face") or {})
+    reaction_shots = _apply_inferred_faces(b, actors, at, dur, explicit_face_actors, sudden_events,
+                                           b.get("_in_face") or {}, posed)
     for d in b.get("do", []):
         if d.get("do") == "turkey":                  # turkeys born from a person appear when the person vanishes
             for tk in b.get("turkeys", []):
@@ -1567,7 +1596,7 @@ def build_beat(plan, i):
             if "punch" in sh:
                 C.punch(c, at(sh["punch"]), sh.get("punch_amount", 0.13))
     else:
-        _auto_shots(S, i, b, actors, group, falls, walkers, reactions + actions, dur)
+        _auto_shots(S, i, b, actors, group, falls, walkers, reactions + actions, reaction_shots, dur)
     return S
 
 
@@ -1643,14 +1672,20 @@ def _plan_opening_shot(S, b, actors, group, falls, walkers, reactions):
                 size="medium", height="chest", az=18, move="push", amount=0.35, follow=bool(walkers))
 
 
-def _auto_shots(S, i, b, actors, group, falls, walkers, reactions, dur):
+def _auto_shots(S, i, b, actors, group, falls, walkers, reactions, reaction_shots, dur):
     """Coverage with a cut every <= 2.2 s. Beat 0 picks its opening shot from the story's actual hook."""
     cuts = [0.0]
-    for t, a in falls:                       # a low kick shot 0.35 s before every impact
-        cuts.append(max(0.0, t - 0.35))
+    impact_cuts = [max(0.0, t - 0.35) for t, _ in falls]
     for t, a in reactions:
         cuts.append(max(0.0, t - 0.05))
-    cuts = sorted(set(round(c, 2) for c in cuts if c < dur - 0.4))
+    for t, _ in reaction_shots:
+        cut = round(max(0.0, t - 0.12), 2)
+        if not 0.45 < cut < dur - 0.4 or any(abs(cut - impact) <= 0.45 for impact in impact_cuts):
+            continue
+        # Keep the listener on screen for a quick action/reaction pair.
+        cuts = [c for c in cuts if c == 0.0 or abs(c - cut) > 0.45]
+        cuts.append(cut)
+    cuts = sorted(set(round(c, 2) for c in cuts + impact_cuts if c == 0.0 or c < dur - 0.4))
     filled = []
     for k, c in enumerate(cuts):
         nxt = cuts[k + 1] if k + 1 < len(cuts) else dur
@@ -1677,6 +1712,17 @@ def _auto_shots(S, i, b, actors, group, falls, walkers, reactions, dur):
                 if op.get("punch") is not None:
                     C.punch(sh, op["punch"], 0.14)
                 continue
+        reaction = next(((t, a) for t, a in reaction_shots if 0 <= t - c <= 0.17), None)
+        if reaction:
+            t, a = reaction
+            others = [other for other in actors.values() if other is not a]
+            for az in (15, -15, 35, -35):
+                sh = C.shot(S, c, a, size="close", height="shoulder", az=az, move="hold", pose_t=t)
+                if az == -35 or not _blocked(S, c, others):
+                    break
+                S.cuts.pop()
+            C.punch(sh, t, 0.06)
+            continue
         size, height, az = AUTO[(i * 3 + k) % len(AUTO)]
         subj = walker or (group if len(group) > 1 and size != "close" else (group[0] if group else None))
         if subj is None:

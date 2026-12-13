@@ -604,6 +604,7 @@ class Scene:
         self.duration = duration
         self.set = set_name
         self.look = None     # optional look preset override for the renderer ("day" | "night" | "interior")
+        self.shot_lighting = False
         self.actors = []
         self.cam = Camera()
         self.cuts = []       # (t, Camera) camera switches: from t on use that camera
@@ -681,6 +682,8 @@ class Scene:
             frames.append(fr)
         _hide_blocking_extras(self, frames)
         extra = {"look": self.look} if self.look else {}
+        if self.shot_lighting:
+            extra["shot_lighting"] = True
         return dict(name=self.name, fps=fps, set=self.set, frames=frames, **extra, joint_order=JOINT_ORDER,
                     actors={a.name: a.avatar for a in self.actors},
                     captions=self.captions, effects=self.effects, props=self.props, events=self.events(),

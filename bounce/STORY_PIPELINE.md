@@ -237,6 +237,11 @@ actor and the distance to the camera.
 - **Vehicles:** use the procedural `school_bus()` (sets_school), not catalogue vehicle models (they render broken).
   Before using any other catalogue model, check it with `tools/model_preview.py`.
 - **Signs:** keep window sills, trims and other boxes out of the area in front of text.
+- The planner gives unstaged listeners a short reaction after a knock, alarm or flash, with motion tailored to the cue.
+  For a knock the closest available listener turns toward the source. The auto camera can cut to that reaction
+  when the beat has room. Explicit face cues, authored movement and shot lists take priority.
+- Planned close shots get a soft side key and cooler edge light positioned at the cut. Set `"shot_lighting": false`
+  on a beat or on the plan to use only the set lighting. A beat can opt back in with `"shot_lighting": true`.
 - **Dark scenes:** night looks must keep faces readable (hall_night: ambient 0.9, lights 0.4).
 - **Sound balance:** effects calibrated to peak about 5 dB over the voice RMS. Footsteps are light (walk 0.14), the
   music bed is 21 dB under the voice, ambience 26-34 dB under. Effects support the voice and never compete with it.

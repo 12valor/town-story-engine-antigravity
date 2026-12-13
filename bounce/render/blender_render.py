@@ -586,6 +586,72 @@ cam.data.dof.use_dof = use_dof
 if DOF > 0:
     cam.data.dof.aperture_fstop = DOF
 
+# ------------------------------------------------------------------ shot lighting
+def _create_shot_lights():
+    """Supplement the set with a broad side key and a softer, cooler edge light."""
+    night = LOOK.get("night") or LOOK["name"] in ("night", "hall_night")
+    setup = (
+        ("Shot key", "#d9e2ff" if night else "#fff0dc", 5.0, True),
+        ("Shot edge", "#9badff" if night else "#bddcff", 4.0, False),
+    )
+    lights = []
+    for name, color, size, shadows in setup:
+        light = bpy.data.lights.new(name, "AREA")
+        light.color = bsets.hexcol(color)[:3]
+        light.shape = "DISK"
+        light.size = size
+        light.use_shadow = shadows
+        ob = bpy.data.objects.new(name, light)
+        scene.collection.objects.link(ob)
+        lights.append(ob)
+    return lights
+
+
+def _shot_light_poses(fr):
+    """Choose a fixed lighting direction at the start of the shot."""
+    c = fr["cam"]
+    focus = Vector(c["target"])
+    view = Vector(c["pos"]) - focus
+    framed_height = 2.0 * view.length * math.tan(math.radians(c["fov"]) / 2.0)
+    strength = min(1.0, max(0.0, (15.0 - framed_height) / 8.0))
+    front = Vector((view.x, view.y, 0.0))
+    if front.length < 0.001:
+        return ()
+    front.normalize()
+    side = Vector((-front.y, front.x, 0.0))
+    # Skip scenery inserts and establishing shots. Actor roots sit below the face.
+    if not strength or not any(
+        st.get("vis", True) and (Vector(st["loc"]) + Vector((0, 0, 3)) - focus).length < 5
+        for st in fr["actors"].values()
+    ):
+        return ()
+    return (
+        (focus + 4.5 * front + 5.5 * side + Vector((0, 0, 4.0)), focus, 420 * strength),
+        (focus - 3.5 * front - 4.5 * side + Vector((0, 0, 3.5)), focus, 180 * strength),
+    )
+
+
+shot_lights = _create_shot_lights() if data.get("shot_lighting") else ()
+shot_lighting = {}
+if shot_lights:
+    for fr in frames:
+        cut = fr.get("cut", 0)
+        if cut not in shot_lighting:
+            shot_lighting[cut] = _shot_light_poses(fr)
+
+
+def _apply_shot_lighting(fr):
+    poses = shot_lighting.get(fr.get("cut", 0), ())
+    for i, light in enumerate(shot_lights):
+        if not poses:
+            light.data.energy = 0.0
+            continue
+        pos, focus, energy = poses[i]
+        light.location = pos
+        light.rotation_euler = (focus - pos).to_track_quat("-Z", "Y").to_euler()
+        light.data.energy = energy
+
+
 # ------------------------------------------------------------------ keyframes (one per frame for everything)
 dof_log = []
 for i, fr in enumerate(frames):
@@ -680,6 +746,8 @@ def _apply_frame(scn, *_):
                     _warn_face(name, fn, "no face texture found for expression %r" % fn)
         elif fn:
             _warn_face(name, fn, face_unsupported.get(name, "avatar cannot render face expressions"))
+    if shot_lights:
+        _apply_shot_lighting(fr)
     bsets.update_effects(scn.frame_current, data, fr)
     bsets.update_cutaways(fr["cam"]["pos"], fr["cam"].get("target"))
     bsets.apply_shot_hides(fr.get("cut", 0), (scn.frame_current - 1) / data["fps"])   # per shot, never mid-shot

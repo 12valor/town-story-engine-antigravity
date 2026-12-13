@@ -301,6 +301,51 @@ def test_facial_expressions_timing_continuity_and_legacy():
     print("  [PASS] test_facial_expressions_timing_continuity_and_legacy")
 
 
+def test_event_reaction_performance_and_lighting():
+    with tempfile.TemporaryDirectory() as td:
+        beat = {
+            "text": "I was alone until someone knocked twice at my door.",
+            "set": "apartment_hall",
+            "place": {"listener": [1.5, -3.5, 0], "visitor": [-2.5, -4, -90]},
+            "life": [0, 0],
+            "do": [{"who": "visitor", "do": "knock", "at": 0.75, "count": 2}],
+        }
+        p = {"cast": {"listener": "red", "visitor": "mia"}, "beats": [beat]}
+
+        def build():
+            with open(os.path.join(td, "plan.json"), "w", encoding="utf-8") as f:
+                json.dump(p, f)
+            assert not plan_story.validate_plan(p)
+            return plan_story.build_beat(plan_story.Plan(td), 0)
+
+        scene = build()
+        listener = next(a for a in scene.actors if a.name == "listener")
+        baked = scene.bake(30)
+        assert baked["shot_lighting"]
+        assert baked == build().bake(30)
+        assert listener.face_at(0.85) is None
+        assert listener.face_at(1.10) == "surprised"
+        assert listener.face_at(1.80) == "worried"
+        assert abs(listener.sample(1.01)["head.turn"]) > 15
+        assert abs(listener.sample(1.10)["rarm.swing"]) > 12
+        assert abs(listener.sample(1.65)["head.turn"]) < 4
+        assert any(cam.info["subjects"] == [listener] and 0.85 < t < 1.05 for t, cam in scene.cuts)
+
+        # Authored expression and shot choices take priority over inference.
+        p["shot_lighting"] = False
+        beat["do"].append({"who": "listener", "do": "expression", "face": "worried", "at": 0.0})
+        beat["shots"] = [{"on": "visitor", "size": "medium", "at": 0.0}]
+        authored = build()
+        assert len(authored.cuts) == 1
+        assert authored.cuts[0][1].info["subjects"][0].name == "visitor"
+        baked = authored.bake(30)
+        assert "shot_lighting" not in baked
+        assert all(fr["actors"]["listener"]["face"] == "worried" for fr in baked["frames"])
+        beat["shot_lighting"] = True
+        assert build().bake(30)["shot_lighting"]
+    print("  [PASS] test_event_reaction_performance_and_lighting")
+
+
 if __name__ == "__main__":
     print("Running Town Story Engine regression tests...")
     test_validation_catches_unsupported_and_malformed()
@@ -308,4 +353,5 @@ if __name__ == "__main__":
     test_legacy_demo_compatibility()
     test_eevee_render_check()
     test_facial_expressions_timing_continuity_and_legacy()
+    test_event_reaction_performance_and_lighting()
     print("ALL REGRESSION TESTS PASSED!")
